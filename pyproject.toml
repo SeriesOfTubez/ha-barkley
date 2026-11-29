@@ -9,7 +9,7 @@ dependencies = [
     "jsbeautifier==2.0.3",
     # (0.15) reads a scanned repo's disclosure.yaml with the safe loader, after refusing
     # anchors, aliases and tags (analyzers/disclosure.py)
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
     "rich>=13.7",
 ]
 
@@ -19,7 +19,7 @@ sniff-test = "sniff_test.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=8.3",
-    "pyyaml>=6.0.3",
+    "pyyaml>=6.0.4",
     "ruff>=0.8",
 ]
 
