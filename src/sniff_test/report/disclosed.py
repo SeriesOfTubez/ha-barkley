@@ -23,7 +23,7 @@ from typing import Any
 
 SPEC = "https://ha-barkley.github.io/disclosure/"
 TELEMETRY_RULES = ("telemetry-shadow", "telemetry-opt-out", "telemetry-usage")
-WEBHOOK_RULES = ("inv-webhook", "ha-webhook-remote")
+WEBHOOK_RULES = ("inv-webhook", "ha-webhook-remote", "ha-webhook-keyed", "ha-webhook-fixed-id")
 _OFF_BY_DEFAULT = "only after you switch on an option that is off by default"
 
 

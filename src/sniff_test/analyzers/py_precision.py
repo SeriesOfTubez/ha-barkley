@@ -1132,3 +1132,214 @@ def _token_check(f: Finding) -> Finding:
             "that is used: the token itself and the key that signs it aren't read."
         ),
     )
+
+
+# --- (0.15.1) a webhook that asks for a key ----------------------------------------------
+
+WEBHOOK_RULE = "ha-webhook-remote"
+KEYED_RULE = "ha-webhook-keyed"
+FIXED_RULE = "ha-webhook-fixed-id"
+# a header or query field whose name says it carries a key
+_KEY_NAME = re.compile(r"auth|token|signature|secret|key|password|hmac", re.I)
+_KEY_CALLS = frozenset({"compare_digest", "async_validate_access_token"})
+
+
+def _handler(call: ast.Call, tree: ast.Module) -> ast.AST | None:
+    """The function `webhook.async_register` is given, when it's defined in the same file
+    under a name only one function has."""
+    node = next((k.value for k in call.keywords if k.arg == "handler"), None)
+    if node is None and len(call.args) > 4:
+        node = call.args[4]
+    if isinstance(node, ast.Name):
+        name = node.id
+    elif isinstance(node, ast.Attribute):
+        name = node.attr  # self._handle: a method of a class in this file
+    else:
+        return None
+    defs = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n.name == name
+    ]  # fmt: skip
+    return defs[0] if len(defs) == 1 else None
+
+
+def _key_field(node: ast.AST, rel: str, res: Resolver) -> bool:
+    """`request.headers[...]`, `request.headers.get(...)`, `request.query.get(...)` with a
+    name that says it's a key."""
+    if isinstance(node, ast.Subscript):
+        owner, arg = node.value, node.slice
+    elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+          and node.func.attr == "get" and node.args):  # fmt: skip
+        owner, arg = node.func.value, node.args[0]
+    else:
+        return False
+    if not (isinstance(owner, ast.Attribute) and owner.attr in ("headers", "query")):
+        return False
+    name = res.value(rel, arg) if isinstance(arg, ast.expr) else None
+    return bool(name and _KEY_NAME.search(name))
+
+
+def _direct_key_check(node: ast.AST, rel: str, res: Resolver) -> bool:
+    if isinstance(node, ast.Call):
+        fn = node.func
+        attr = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+        base = getattr(fn.value, "id", "") if isinstance(fn, ast.Attribute) else ""
+        return (attr in _KEY_CALLS or (base == "hmac" and attr in ("new", "digest"))
+                or (base == "jwt" and attr == "decode"))  # fmt: skip
+    if isinstance(node, ast.Compare) and all(isinstance(o, ast.Eq | ast.NotEq) for o in node.ops):
+        return any(_key_field(n, rel, res) for side in (node.left, *node.comparators)
+                   for n in ast.walk(side))  # fmt: skip
+    return False
+
+
+def _helper(call: ast.Call, rel: str, res: Resolver) -> tuple[str, ast.AST] | None:
+    """A function the handler calls, defined in this file or imported from the
+    integration's own modules, under a name only one function there has."""
+    fn = call.func
+    if isinstance(fn, ast.Name):
+        name = fn.id
+    elif isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id in (
+        "self", "cls"
+    ):  # fmt: skip
+        name = fn.attr
+    else:
+        return None
+    where, orig = rel, name
+    if isinstance(fn, ast.Name) and name in res.imports(rel):
+        mod, orig = res.imports(rel)[name]
+        level = len(mod) - len(mod.lstrip("."))
+        found = res._module_file(rel, level, mod.lstrip(".") or None)
+        if found is None:
+            return None
+        where = found
+    tree = res.tree(where)
+    if tree is None:
+        return None
+    defs = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n.name == orig
+    ]  # fmt: skip
+    return (where, defs[0]) if len(defs) == 1 else None
+
+
+def _is_key_check(node: ast.AST, rel: str, res: Resolver) -> bool:
+    """A key check in the handler itself, or a call to a helper that has one (one level:
+    `verify_signature(...)`, `self._check_key(...)`)."""
+    if _direct_key_check(node, rel, res):
+        return True
+    if isinstance(node, ast.Call) and (h := _helper(node, rel, res)) is not None:
+        where, fn = h
+        return any(_direct_key_check(n, where, res) for n in ast.walk(fn))
+    return False
+
+
+def _guards(check: ast.AST, fn: ast.AST, up: dict[ast.AST, ast.AST]) -> list[ast.expr]:
+    """What has to be true for the check to run: the tests of the `if`s it sits under, and
+    what comes before it in an `a and check` test."""
+    out: list[ast.expr] = []
+    node: ast.AST = check
+    while node is not fn and node in up:
+        parent = up[node]
+        if isinstance(parent, ast.If) and node is not parent.test:
+            out.append(parent.test)
+        if isinstance(parent, ast.BoolOp) and isinstance(parent.op, ast.And):
+            i = next(i for i, v in enumerate(parent.values) if v is node)
+            out.extend(parent.values[:i])
+        node = parent
+    return out
+
+
+def _register_call(f: Finding, tree: ast.Module) -> ast.Call | None:
+    calls = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and n.lineno == f.line
+        and isinstance(n.func, ast.Attribute | ast.Name)
+        and (n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id).endswith(
+            "async_register")
+    ]  # fmt: skip
+    return calls[0] if len(calls) == 1 else None
+
+
+def webhook_fixed_id(f: Finding, res: Resolver) -> str | None:
+    """The webhook's address when the code spells it out (a string, a constant, or an
+    f-string of those): anyone who reads the code has it (his call 2026-11-28: "treated the
+    same as a public website with no auth ... a leaked credential")."""
+    if f.rule_id != WEBHOOK_RULE or not f.file or not f.line:
+        return None
+    tree = res.tree(f.file)
+    if tree is None or (call := _register_call(f, tree)) is None:
+        return None
+    node = next((k.value for k in call.keywords if k.arg == "webhook_id"), None)
+    if node is None and len(call.args) > 3:
+        node = call.args[3]
+    if node is None:
+        return None
+    value = res.value(f.file, node)
+    return value or None
+
+
+def webhook_key(f: Finding, res: Resolver) -> str | None:
+    """How the handler of an internet webhook checks a key: "always", "when set" (only
+    when a key is set: `if key:`, `if key and not check(...)`), "some requests" (under any
+    other condition), or None (no check Barkley recognizes, or the handler can't be
+    found)."""
+    if f.rule_id != WEBHOOK_RULE or not f.file or not f.line:
+        return None
+    tree = res.tree(f.file)
+    if tree is None or (call := _register_call(f, tree)) is None:
+        return None
+    if (fn := _handler(call, tree)) is None:
+        return None
+    up = parents(tree)
+    checks = [n for n in ast.walk(fn) if _is_key_check(n, f.file, res)]
+    if not checks:
+        return None
+    best = "some requests"
+    for c in checks:
+        guards = _guards(c, fn, up)
+        if not guards:
+            return "always"
+        if all(_only_set(g) for g in guards):
+            best = "when set"
+    return best
+
+
+def _only_set(test: ast.expr) -> bool:
+    """`if key:`, `if data["key"]:`, `if cfg.get("key"):`, `if self.key:`: is a key set."""
+    if isinstance(test, ast.Name | ast.Attribute | ast.Subscript):
+        return True
+    return (isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute)
+            and test.func.attr == "get")  # fmt: skip
+
+
+def keyed_webhook(f: Finding, how: str | None, fixed: str | None = None) -> Finding:
+    """`how` from webhook_key(): "always" becomes ha-webhook-keyed (a key protects it even
+    when its address is in the code); otherwise an address spelled out in the code
+    (`fixed`) becomes ha-webhook-fixed-id; a key checked only when one is set, or on some
+    requests, is said in the message."""
+    if how == "always":
+        return dataclasses.replace(
+            f,
+            rule_id=KEYED_RULE,
+            title="Accepts messages from the internet with a key",
+            message=(
+                "Has a webhook that can be reached from the internet. It needs a key, so "
+                "the link alone isn't enough."
+            ),
+        )
+    notes = {"when set": " It only checks a key if you set one.",
+             "some requests": " It only checks a key some of the time."}  # fmt: skip
+    words = notes.get(how or "", "")
+    if fixed is not None:
+        return dataclasses.replace(
+            f,
+            rule_id=FIXED_RULE,
+            title="Webhook address is in its code",
+            severity=Severity.MEDIUM,
+            message=(
+                "Has a webhook that can be reached from the internet, and its address is "
+                "written in its code. Anyone who reads the code can use it, like a leaked "
+                "password." + words
+            ),
+        )
+    return dataclasses.replace(f, message=f"{f.message}{words}")

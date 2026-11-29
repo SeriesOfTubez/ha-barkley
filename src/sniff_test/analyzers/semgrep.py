@@ -430,6 +430,12 @@ def _precise(findings: list[Finding], root: Path, target: Target) -> list[Findin
                 level = py_precision.own_storage(f)  # unparseable file: the old text check
             out.append(level or f)
             continue
+        if f.rule_id == py_precision.WEBHOOK_RULE:
+            # (0.15.1) a key, an address anyone can read in the code, or just the address
+            how = py_precision.webhook_key(f, res)
+            fixed = py_precision.webhook_fixed_id(f, res)
+            out.append(py_precision.keyed_webhook(f, how, fixed) if how or fixed else f)
+            continue
         if (checked := py_precision.token_check_only(f, res)) is not None:
             out.append(checked)  # (#21) a token check, not a reach into the auth store
             continue

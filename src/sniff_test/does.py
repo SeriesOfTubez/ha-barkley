@@ -97,6 +97,8 @@ DOORS = {
     # reachable by whoever can reach Home Assistant
     "ha-unauth-view": (None, "can open one of its pages without logging in"),
     "ha-webhook-remote": (None, "who knows its secret address can send it messages"),
+    "ha-webhook-keyed": (None, "who has its address and its key can send it messages"),
+    "ha-webhook-fixed-id": (None, "can send it messages: its address is in its code"),
     # always someone outside: a site you visit, a link someone sends you
     "ha-cors-allowed": ("Other websites you visit", "can call one of its pages from your "
                         "browser"),

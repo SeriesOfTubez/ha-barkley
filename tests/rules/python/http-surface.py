@@ -24,5 +24,11 @@ class SafeView(HomeAssistantView):
 def reg(hass, handler):
     # ruleid: ha-webhook-remote
     webhook.async_register(hass, "d", "n", "id", handler, local_only=False)
-    # ok: ha-webhook-remote
+    # ruleid: ha-webhook-remote
     webhook.async_register(hass, "d", "n", "id", handler)
+    # ruleid: ha-webhook-remote
+    webhook.async_register(hass, "d", "n", "id", handler, allowed_methods=["POST"])
+    # ok: ha-webhook-remote
+    webhook.async_register(hass, "d", "n", "id", handler, local_only=True)
+    # ok: ha-webhook-remote
+    hass.services.async_register("d", "s", handler, None, None)

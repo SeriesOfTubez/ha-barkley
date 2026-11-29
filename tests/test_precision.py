@@ -863,3 +863,116 @@ def test_the_supervisor_key_sent_to_the_supervisor_is_not_off_box(tmp_path):
     away = [f for f in result.findings if f.file == "out.py"
             and f.rule_id == "ha-supervisor-token" and f.line == 22]  # fmt: skip
     assert [f.rule_id for f in correlate.correlate(away, facts, tmp_path)] == ["possible-exfil"]
+
+
+# --- (0.15.1) webhooks: Core's default is the internet; a key is seen in the handler ------
+
+WEBHOOKS = {
+    "const.py": 'KEY_HEADER = "X-Api-Key"\nFIXED_ID = "acme_power_push"\n',
+    "__init__.py": """\
+        import hmac
+
+        from homeassistant.components import webhook
+
+        from .const import FIXED_ID, KEY_HEADER
+
+
+        async def setup(hass, data):
+            webhook.async_register(hass, "acme_power", "a", data["a"], open_hook)
+            webhook.async_register(hass, "acme_power", "b", data["b"], keyed_hook)
+            webhook.async_register(hass, "acme_power", "c", data["c"], maybe_hook)
+            webhook.async_register(hass, "acme_power", "d", data["d"], header_hook)
+            webhook.async_register(hass, "acme_power", "e", data["e"], open_hook, local_only=True)
+            webhook.async_register(hass, "acme_power", "f", data["f"], post_hook, local_only=False)
+            webhook.async_register(hass, "acme_power", "g", FIXED_ID, open_hook)
+            webhook.async_register(hass, "acme_power", "h", f"{FIXED_ID}_2", keyed_hook)
+
+
+        async def open_hook(hass, webhook_id, request):
+            if request.headers.get("Content-Type") == "application/json":
+                return await request.json()
+
+
+        async def keyed_hook(hass, webhook_id, request):
+            sent = request.headers.get(KEY_HEADER, "")
+            if not hmac.compare_digest(sent, hass.data["key"]):
+                return None
+            return await request.json()
+
+
+        async def maybe_hook(hass, webhook_id, request):
+            if hass.data["key"]:
+                if not hmac.compare_digest(request.headers.get(KEY_HEADER, ""), hass.data["key"]):
+                    return None
+            return await request.json()
+
+
+        async def header_hook(hass, webhook_id, request):
+            if request.headers["Authorization"] != "Bearer " + hass.data["key"]:
+                return None
+
+
+        async def post_hook(hass, webhook_id, request):
+            if request.method == "POST":
+                if not hmac.compare_digest(request.query.get("token", ""), hass.data["key"]):
+                    return None
+        """,
+}
+
+
+@needs_semgrep
+def test_webhooks_reachable_by_default_and_the_key_their_handler_checks(tmp_path):
+    result, _ = _run(tmp_path, WEBHOOKS)
+    assert _hits(result, "ha-webhook-remote") == [9, 11, 14]  # open, when set, some requests
+    assert _hits(result, "ha-webhook-keyed") == [10, 12, 16]  # a key protects a fixed address
+    (fixed,) = [f for f in result.findings if f.rule_id == "ha-webhook-fixed-id"]
+    assert fixed.line == 15 and fixed.severity == Severity.MEDIUM
+    assert "like a leaked password" in fixed.message
+    msgs = {f.line: f.message for f in result.findings if f.rule_id == "ha-webhook-remote"}
+    assert "only checks a key if you set one" in msgs[11]
+    assert "only checks a key some of the time" in msgs[14]
+    assert "checks a key" not in msgs[9]
+
+
+HELPERS = {
+    "api.py": """\
+        import hmac
+
+
+        def verify(body, sent, key):
+            return hmac.compare_digest(hmac.new(key, body, "sha256").hexdigest(), sent or "")
+        """,
+    "__init__.py": """\
+        from homeassistant.components.webhook import async_register
+
+        from .api import verify
+
+
+        class Push:
+            def start(self, hass, data):
+                async_register(hass, "acme_power", "a", data["a"], self._handle)
+                async_register(hass, "acme_power", "b", data["b"], optional_hook)
+
+            async def _handle(self, hass, webhook_id, request):
+                if not self._check(await request.read(), request.headers.get("Signature")):
+                    return None
+
+            def _check(self, body, sent):
+                return verify(body, sent, self.key)
+
+
+        async def optional_hook(hass, webhook_id, request):
+            key = hass.data.get("key")
+            if key and not verify(await request.read(), request.headers.get("Signature"), key):
+                return None
+        """,
+}
+
+
+@needs_semgrep
+def test_a_key_checked_in_a_helper_and_a_key_checked_only_when_set(tmp_path):
+    result, _ = _run(tmp_path, HELPERS)
+    # self._check -> verify is two levels: Barkley follows one, so it stays open
+    assert _hits(result, "ha-webhook-remote") == [8, 9]
+    msgs = {f.line: f.message for f in result.findings if f.rule_id == "ha-webhook-remote"}
+    assert "only checks a key if you set one" in msgs[9]

@@ -475,6 +475,22 @@ RULES: dict[str, Explanation] = {
         "Usually not. Webhooks are how many cloud services notify Home Assistant.",
         "Internet webhook",
     ),
+    "ha-webhook-keyed": _E(
+        "Accepts messages from the internet with a key",
+        "The app sets up a webhook. That's an address that accepts messages from outside "
+        "your home. Before it acts on a message, it checks a key sent with it, so knowing "
+        "the address isn't enough.",
+        "Usually not. Webhooks are how many cloud services notify Home Assistant.",
+        "Internet webhook with a key",
+    ),
+    "ha-webhook-fixed-id": _E(
+        "Webhook address is in its code",
+        "The app sets up a webhook, an address that accepts messages from outside your "
+        "home. The address is written in the app's code, so anyone who reads the code can "
+        "send it messages. That's like a password that has leaked.",
+        "No. A webhook address should be made up for each home and kept private.",
+        "Webhook address in its code",
+    ),
     # --- the code libraries it uses ---------------------------------------------------
     "dep-malicious": _E(
         "Uses a code library known to be malware",

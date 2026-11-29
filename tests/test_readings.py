@@ -50,6 +50,26 @@ def test_pages_without_a_login_count_by_the_check_barkley_can_see():
     assert "Assistant. It checks a signed link" in one.exposure_reasons[0]
 
 
+def test_a_webhook_is_an_anonymous_link_unless_it_checks_a_key():
+    """(0.15.1, his call 2026-11-28) only the address: 0.5; a key: as a signed-link page."""
+    hook = readings.compute(rep(f("ha-webhook-remote", "low")))
+    assert hook.exposure == 0.5 and hook.exposure_level == "low"
+    assert hook.exposure_reasons == [
+        "It has a webhook with no key. Anyone with the link can use it."
+    ]
+    keyed = readings.compute(rep(f("ha-webhook-keyed", "low")))
+    assert keyed.exposure == 0.25 and "needs a key" in (keyed.exposure_reasons[0])
+    # counted with the pages: the strongest in full, the rest a quarter
+    both = readings.compute(rep(f("ha-unauth-view", "low", "v.py"), f("ha-webhook-remote", "low"),
+                                f("ha-webhook-keyed", "low", n=1)))  # fmt: skip
+    assert both.exposure == 0.94  # 0.75 + 0.25 x (0.5 + 0.25)
+    assert readings.compute(rep(f("ha-webhook-remote", "low"), exposure="public")).exposure == 0.75
+    assert readings.counts_in_exposure(f("ha-webhook-keyed", "low"))
+    # its address in its code: a page with no login, a leaked credential
+    leaked = readings.compute(rep(f("ha-webhook-fixed-id", "medium")))
+    assert leaked.exposure == 0.75 and "like a leaked password" in leaked.exposure_reasons[0]
+
+
 def test_many_pages_of_one_app_stay_below_high_at_home():
     """Issue #26's shape: an OAuth integration with 12 login-free pages (callbacks and
     webhooks) used to sum to 9 by pages alone."""
