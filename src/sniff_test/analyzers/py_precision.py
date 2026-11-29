@@ -1164,23 +1164,98 @@ def _handler(call: ast.Call, tree: ast.Module) -> ast.AST | None:
     return defs[0] if len(defs) == 1 else None
 
 
-def _key_field(node: ast.AST, rel: str, res: Resolver) -> bool:
-    """`request.headers[...]`, `request.headers.get(...)`, `request.query.get(...)` with a
-    name that says it's a key."""
+_NO_NAMES: frozenset[str] = frozenset()
+_REQUEST_PARAMS = frozenset({"request", "req"})
+
+
+def _field(node: ast.AST) -> tuple[ast.expr, ast.expr] | None:
+    """(owner, key) of `owner[key]` or `owner.get(key, …)`."""
     if isinstance(node, ast.Subscript):
-        owner, arg = node.value, node.slice
-    elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-          and node.func.attr == "get" and node.args):  # fmt: skip
-        owner, arg = node.func.value, node.args[0]
-    else:
-        return False
-    if not (isinstance(owner, ast.Attribute) and owner.attr in ("headers", "query")):
-        return False
-    name = res.value(rel, arg) if isinstance(arg, ast.expr) else None
-    return bool(name and _KEY_NAME.search(name))
+        return node.value, node.slice
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get" and node.args):  # fmt: skip
+        return node.func.value, node.args[0]
+    return None
 
 
-def _direct_key_check(node: ast.AST, rel: str, res: Resolver) -> bool:
+def _request_names(fn: ast.AST) -> set[str]:
+    """The handler's request parameter: `request`/`req`, or the last positional one of a
+    webhook handler (hass, webhook_id, request)."""
+    if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+        return set(_REQUEST_PARAMS)
+    args = [a.arg for a in fn.args.args]
+    out = {a for a in args if a in _REQUEST_PARAMS}
+    if len(args) >= 3 and args[-2] == "webhook_id":
+        out.add(args[-1])
+    return out or set(_REQUEST_PARAMS)
+
+
+def _reads_body(node: ast.expr, req: set[str] | frozenset[str]) -> bool:
+    """`await request.json()` / `.post()` / `.text()` / `.read()`, or `json.loads(…)` or
+    `dict(…)` of one."""
+    if isinstance(node, ast.Await):
+        node = node.value
+    if (
+        isinstance(node, ast.Call)
+        and _dotted(node.func) in ("json.loads", "dict", "orjson.loads")
+        and node.args
+    ):
+        return _reads_body(node.args[0], req)
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("json", "post", "text", "read")
+            and _dotted(node.func.value) in req)  # fmt: skip
+
+
+def _body_base(
+    node: ast.expr, body: frozenset[str] | set[str], req: frozenset[str] | set[str]
+) -> bool:
+    """`data`, `data["a"]`, `data.get("a")`… down to a body name or a body read."""
+    while (got := _field(node)) is not None:
+        node = got[0]
+    return (isinstance(node, ast.Name) and node.id in body) or _reads_body(node, req)
+
+
+def _body_names(fn: ast.AST) -> frozenset[str]:
+    """(0.15.1) Names holding the request's body or a part of it: `data = await
+    request.json()`, then `payload = data["payload"]` and so on (three steps)."""
+    req = _request_names(fn)
+    out: set[str] = set()
+    assigns = [n for n in ast.walk(fn) if isinstance(n, ast.Assign) and len(n.targets) == 1
+               and isinstance(n.targets[0], ast.Name)]  # fmt: skip
+    for _ in range(3):
+        for a in assigns:
+            v = a.value
+            got = _field(v)
+            if _reads_body(v, req) or (got is not None and _body_base(got[0], out, req)):
+                out.add(a.targets[0].id)  # type: ignore[union-attr]
+    return frozenset(out)
+
+
+def _key_field(node: ast.AST, rel: str, res: Resolver, body: frozenset[str] = _NO_NAMES) -> bool:
+    """`request.headers[...]`, `request.headers.get(...)`, `request.query.get(...)` with a
+    name that says it's a key; (0.15.1) or a field of the request's body (`body`, from
+    _body_names) with such a name at any depth: `data["token"]`,
+    `data.get("auth", {}).get("key")`, `(await request.json())["key"]`."""
+    got = _field(node)
+    if got is None:
+        return False
+    owner, arg = got
+    if isinstance(owner, ast.Attribute) and owner.attr in ("headers", "query"):
+        name = res.value(rel, arg) if isinstance(arg, ast.expr) else None
+        return bool(name and _KEY_NAME.search(name))
+    if not _body_base(owner, body, _REQUEST_PARAMS):
+        return False
+    keys = [arg]
+    while (inner := _field(owner)) is not None:
+        owner, k = inner
+        keys.append(k)
+    names = [res.value(rel, k) for k in keys if isinstance(k, ast.expr)]
+    return any(n and _KEY_NAME.search(n) for n in names)
+
+
+def _direct_key_check(
+    node: ast.AST, rel: str, res: Resolver, body: frozenset[str] = _NO_NAMES
+) -> bool:
     if isinstance(node, ast.Call):
         fn = node.func
         attr = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
@@ -1188,7 +1263,7 @@ def _direct_key_check(node: ast.AST, rel: str, res: Resolver) -> bool:
         return (attr in _KEY_CALLS or (base == "hmac" and attr in ("new", "digest"))
                 or (base == "jwt" and attr == "decode"))  # fmt: skip
     if isinstance(node, ast.Compare) and all(isinstance(o, ast.Eq | ast.NotEq) for o in node.ops):
-        return any(_key_field(n, rel, res) for side in (node.left, *node.comparators)
+        return any(_key_field(n, rel, res, body) for side in (node.left, *node.comparators)
                    for n in ast.walk(side))  # fmt: skip
     return False
 
@@ -1223,14 +1298,15 @@ def _helper(call: ast.Call, rel: str, res: Resolver) -> tuple[str, ast.AST] | No
     return (where, defs[0]) if len(defs) == 1 else None
 
 
-def _is_key_check(node: ast.AST, rel: str, res: Resolver) -> bool:
+def _is_key_check(node: ast.AST, rel: str, res: Resolver, body: frozenset[str] = _NO_NAMES) -> bool:
     """A key check in the handler itself, or a call to a helper that has one (one level:
     `verify_signature(...)`, `self._check_key(...)`)."""
-    if _direct_key_check(node, rel, res):
+    if _direct_key_check(node, rel, res, body):
         return True
     if isinstance(node, ast.Call) and (h := _helper(node, rel, res)) is not None:
         where, fn = h
-        return any(_direct_key_check(n, where, res) for n in ast.walk(fn))
+        inner = _body_names(fn)
+        return any(_direct_key_check(n, where, res, inner) for n in ast.walk(fn))
     return False
 
 
@@ -1292,7 +1368,8 @@ def webhook_key(f: Finding, res: Resolver) -> str | None:
     if (fn := _handler(call, tree)) is None:
         return None
     up = parents(tree)
-    checks = [n for n in ast.walk(fn) if _is_key_check(n, f.file, res)]
+    body = _body_names(fn)
+    checks = [n for n in ast.walk(fn) if _is_key_check(n, f.file, res, body)]
     if not checks:
         return None
     best = "some requests"
@@ -1366,7 +1443,13 @@ def _secret(text: str | None) -> bool:
     )  # type: ignore[arg-type]
 
 
-def _check_in_code(node: ast.AST, rel: str, res: Resolver, cls: ast.ClassDef | None = None) -> bool:
+def _check_in_code(
+    node: ast.AST,
+    rel: str,
+    res: Resolver,
+    cls: ast.ClassDef | None = None,
+    body: frozenset[str] = _NO_NAMES,
+) -> bool:
     """A key check whose expected value is written in the code: compare_digest(x, "…"),
     `request.headers[...] == "…"`, hmac.new(b"…", …), jwt.decode(token, "…", …)."""
     if isinstance(node, ast.Call):
@@ -1386,7 +1469,7 @@ def _check_in_code(node: ast.AST, rel: str, res: Resolver, cls: ast.ClassDef | N
         return False
     if isinstance(node, ast.Compare) and all(isinstance(o, ast.Eq | ast.NotEq) for o in node.ops):
         sides = [node.left, *node.comparators]
-        if not any(_key_field(n, rel, res) for side in sides for n in ast.walk(side)):
+        if not any(_key_field(n, rel, res, body) for side in sides for n in ast.walk(side)):
             return False
         return any(_secret(_literal(side, rel, res, 0, cls)) for side in sides)
     return False
@@ -1433,7 +1516,10 @@ def webhook_key_in_code(f: Finding, res: Resolver) -> bool:
     if (fn := _handler(call, tree)) is None:
         return False
     up = parents(tree)
-    always = [n for n in ast.walk(fn) if _is_key_check(n, f.file, res) and not _guards(n, fn, up)]
+    body = _body_names(fn)
+    always = [
+        n for n in ast.walk(fn) if _is_key_check(n, f.file, res, body) and not _guards(n, fn, up)
+    ]
     # compare_digest(mac, sent) where mac comes from hmac.new(key, …): the hmac call is
     # where the key is, so that comparison says nothing about it
     macs = _mac_names(fn)
@@ -1442,14 +1528,15 @@ def webhook_key_in_code(f: Finding, res: Resolver) -> bool:
         return False
     owner = _owner(fn, up)
     for c in always:
-        if _check_in_code(c, f.file, res, owner):
+        if _check_in_code(c, f.file, res, owner, body):
             continue
         if isinstance(c, ast.Call) and (h := _helper(c, f.file, res)) is not None:
             where, helper = h
             htree = res.tree(where)
             hcls = _owner(helper, parents(htree)) if htree is not None else None
-            checks = [n for n in ast.walk(helper) if _direct_key_check(n, where, res)]
-            if checks and all(_check_in_code(n, where, res, hcls) for n in checks):
+            inner = _body_names(helper)
+            checks = [n for n in ast.walk(helper) if _direct_key_check(n, where, res, inner)]
+            if checks and all(_check_in_code(n, where, res, hcls, inner) for n in checks):
                 continue
         return False
     return True

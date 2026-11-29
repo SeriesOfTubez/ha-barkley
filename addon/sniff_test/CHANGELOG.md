@@ -45,6 +45,8 @@ This release changes what a scan finds, so your apps are sniffed again after the
   who reads the code has it. That covers a key compared directly, a constant holding
   one, and an HMAC or JWT key. A key read from the app's settings, secrets or the
   environment still counts as a key.
+- Barkley now sees a key sent in the request's body too (JSON, a form, or parsed text),
+  not only in a header or the address.
 - A page that opens without Home Assistant's login is described in plainer words.
 
 **An app's page**

@@ -1099,3 +1099,78 @@ def test_a_format_word_is_not_a_key():
     assert not py_precision._secret("short")
     assert not py_precision._secret("has a space in it")
     assert py_precision._secret("c0ffee-acme-9f2b7e")
+
+
+# (0.15.1) the key can come in the request's body too: JSON, a form, or parsed text
+BODY_KEYS = {
+    "__init__.py": """\
+        import json
+
+        from homeassistant.components import webhook
+
+        SECRET = "nested-secret-7c1d"
+
+
+        async def setup(hass, entry):
+            webhook.async_register(hass, "acme_power", "a", entry.data["a"], json_hook)
+            webhook.async_register(hass, "acme_power", "b", entry.data["b"], nested_hook)
+            webhook.async_register(hass, "acme_power", "c", entry.data["c"], inline_hook)
+            webhook.async_register(hass, "acme_power", "d", entry.data["d"], form_hook)
+            webhook.async_register(hass, "acme_power", "e", entry.data["e"], text_hook)
+            webhook.async_register(hass, "acme_power", "f", entry.data["f"], entry_hook)
+            webhook.async_register(hass, "acme_power", "g", entry.data["g"], type_hook)
+
+
+        async def json_hook(hass, webhook_id, request):
+            data = await request.json()
+            if data["token"] != "body-secret-1234":
+                return None
+
+
+        async def nested_hook(hass, webhook_id, request):
+            data = await request.json()
+            payload = data["payload"]
+            if payload.get("auth", {}).get("key") != SECRET:
+                return None
+
+
+        async def inline_hook(hass, webhook_id, request):
+            if (await request.json())["api_key"] != "inline-key-0099":
+                return None
+
+
+        async def form_hook(hass, webhook_id, request):
+            form = await request.post()
+            if form.get("password") != "form-pass-5521":
+                return None
+
+
+        async def text_hook(hass, webhook_id, request):
+            body = json.loads(await request.text())
+            if body["secret"] != "text-secret-8080":
+                return None
+
+
+        async def entry_hook(hass, webhook_id, request):
+            data = await request.json()
+            if data["token"] != hass.data["acme_power"]["key"]:
+                return None
+
+
+        async def type_hook(hass, webhook_id, request):
+            data = await request.json()
+            if data["type"] == "location_update":
+                return data
+        """,
+}
+
+
+@needs_semgrep
+def test_a_key_in_the_request_body(tmp_path):
+    result, _ = _run(tmp_path, BODY_KEYS)
+    fixed = [f for f in result.findings if f.rule_id == "ha-webhook-fixed-id"]
+    # JSON, nested, inline, a form, parsed text: each compared with a key in the code
+    assert sorted(f.line for f in fixed) == [9, 10, 11, 12, 13]
+    assert all("the key is written in its code" in f.message for f in fixed)
+    assert _hits(result, "ha-webhook-keyed") == [14]  # the key from its settings
+    assert _hits(result, "ha-webhook-remote") == [15]  # "type" is not a key
