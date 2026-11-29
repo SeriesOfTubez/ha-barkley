@@ -741,8 +741,8 @@ class Watcher:
                     continue
                 if self._active(repo, str(ver)):
                     continue
-                job = self.worker.submit("recheck", repo, str(ver), scan=row.id)
-                with self._lock:
+                with self._lock:  # held across submit: see _queue
+                    job = self.worker.submit("recheck", repo, str(ver), scan=row.id)
                     self._rechecks[job.id] = {
                         "repo": repo, "kind": str(cur.get("kind") or ""), "version": str(ver),
                     }  # fmt: skip
@@ -817,8 +817,13 @@ class Watcher:
         if self._active(c.repo, c.version):
             return False
         self._remember(c)
-        job = self.worker.submit("auto", c.repo, c.version, prev=c.previous)
+        # the lock is held across submit: a job can end before submit returns (a version
+        # already in the store takes no time), and on_job_done, which takes the same lock,
+        # must find it here. Otherwise its notification and log entry are lost, and the
+        # change stays in the pending list until a restart sniffs it again. submit never
+        # takes this lock.
         with self._lock:
+            job = self.worker.submit("auto", c.repo, c.version, prev=c.previous)
             self._pending[job.id] = c
         return True
 

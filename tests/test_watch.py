@@ -81,18 +81,42 @@ def test_an_install_is_sniffed_at_its_version_and_notified(ctx):
     worker.wait()
     job = next(j for j in worker.jobs if j.prev is None)
     assert (job.kind, job.ref, job.prev, job.state) == ("auto", "v2", None, "done")
-    assert store.get(job.scan_ids[0]).ref == "v2"  # the version that landed, not v9
-    (title, message, nid), _offer = fakes.bell
-    assert title == "Barkley: acme/b v2" and nid == "barkley_acme_b"
+    sid = job.scan_ids[0]
+    assert store.get(sid).ref == "v2"  # the version that landed, not v9
+    # v2 and v9 are sniffed on parallel workers, so either can finish (and ring) first
+    assert len(fakes.bell) == 2
+    _title, message, nid = next(b for b in fakes.bell if b[0] == "Barkley: acme/b v2")
+    assert nid == "barkley_acme_b"
     assert "Card acme/b v2 was installed. Barkley sniffed it." in message
     assert "🟢 Threat: none · 🟢 Exposure: low." in message  # (0.15) no score; no "(0)"
     assert "/100" not in message
-    assert "[Open Barkley](/app/local_sniff_test) to see scan @1." in message
+    assert f"[Open Barkley](/app/local_sniff_test) to see scan @{sid}." in message
     assert HOSTILE not in message and "x.invalid" not in message
     assert fakes.pushed == []  # no target chosen
     entry = next(x for x in w.log() if x["action"] == "install")
-    assert entry["scan_ids"] == [1]
+    assert entry["scan_ids"] == [sid]
     assert entry["readings"]["threat_level"] == "none" and "score" not in entry
+
+
+def test_a_job_that_ends_before_submit_returns_still_notifies(ctx, monkeypatch):
+    """(0.15.1) A version already in the store takes no time, so its job can end before
+    submit returns. It must still be found: notified, logged and dropped from pending."""
+    _store, worker, fakes, w = ctx
+    w.check()
+    real = worker.submit
+
+    def submit(*a, **k):
+        job = real(*a, **k)
+        threading.Event().wait(0.3)  # the worker gets to the job before this returns
+        return job
+
+    monkeypatch.setattr(worker, "submit", submit)
+    fakes.items.append(Installed("acme/b", "card", "B", "v2", "v2", False))
+    assert [c.action for c in w.check()] == ["install"]
+    worker.wait()
+    assert [b[0] for b in fakes.bell] == ["Barkley: acme/b v2"]
+    assert [x["action"] for x in w.log()] == ["install"]
+    assert w.pending() == []
 
 
 def test_an_update_reuses_the_old_scan_and_says_what_changed(ctx):
