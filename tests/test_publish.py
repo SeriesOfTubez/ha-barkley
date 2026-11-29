@@ -67,7 +67,7 @@ def test_image_name_is_lowercase_and_under_the_repo_owner():
     assert m["image"] == f"ghcr.io/{owner}/barkley"
     assert m["image"] == m["image"].lower()
     assert "{arch}" not in m["image"]  # the multi-arch manifest, not per-arch names
-    assert m["url"] == f"https://github.com/{REPO}"
+    assert m["url"] == "https://ha-barkley.github.io/"  # (0.15.1) the app's link: the website
     assert m["version"] == __version__  # the Supervisor pulls <image>:<version>
 
 
