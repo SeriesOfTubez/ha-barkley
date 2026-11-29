@@ -390,6 +390,33 @@ KIND_WORDS = {
 _KIND_ORDER = ("climate", "light", "switch", "cover", "lock", "sensor", "binary_sensor")
 
 
+_HOW = {READS: "reads", CHANGES: "changes", OUT: "sends out"}
+_HOW_RANK = {"none": 0, "reads": 1, "changes": 2, "sends out": 3}
+
+
+def touches(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """(0.15.1, issue #41) The picture's seven rooms as plain data, for the JSON and the
+    CLI, in place of the 0-100 score: each room, what the app does there (fixed phrases
+    from RULE_ROOM and the network lines) and `how`, the most it does there: none, reads,
+    changes or sends out. `report`: a shown report (shown.view), so test scripts are out."""
+    m = build(report, "")
+    out = []
+    for key, label, _icon in ROOMS:
+        does = [{"how": _HOW.get(g, "reads"), "what": t} for g, t in m.use.get(key, [])]
+        how = max((d["how"] for d in does), key=_HOW_RANK.__getitem__, default="none")
+        out.append({"room": key, "label": label, "how": how, "does": does})
+    return out
+
+
+def touches_line(rooms: list[dict[str, Any]]) -> str:
+    """One line for the console: the rooms it reads or changes, most first."""
+    used = sorted((r for r in rooms if r["how"] != "none"),
+                  key=lambda r: -_HOW_RANK[r["how"]])  # fmt: skip
+    if not used:
+        return "Touches nothing Barkley could see in your Home Assistant"
+    return "Touches: " + " · ".join(f"{r['label'].lower()} ({r['how']})" for r in used)
+
+
 def own_devices(kinds: list[str], actions: bool = False) -> str:
     """ "adds its own thermostats, sensors and option lists" (the first four kinds), and
     "…, and its own actions" when it registers actions."""

@@ -4701,8 +4701,8 @@ def render_app(
     parts.append(tag(hygiene_html(report)))
     can = explain.can_do(report)
     inside = "Everything it uses inside Home Assistant " + src_tag("scan")
-    tech = (" It includes the capability score, which counts what the code openly uses. "
-            "That score isn't a judgment.")  # fmt: skip
+    # (0.15.1, issue #41) the download has the page's readings, not the 0-100 score
+    tech = " It has the same readings as this page, and everything Barkley found."
     parts.append(
         f'<div class="two"><section class="box"><h2>{inside}</h2>'
         + (

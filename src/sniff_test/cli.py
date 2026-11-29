@@ -9,7 +9,7 @@ import json
 import os
 import signal
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -24,10 +24,10 @@ from sniff_test.fetch.github import GitHub, GitHubError
 from sniff_test.fetch.hacs import FetchError
 from sniff_test.models import TargetKind
 from sniff_test.report import human
-from sniff_test.report.json_report import to_dict
+from sniff_test.report.json_report import export, to_dict
 from sniff_test.scanner import scan
 from sniff_test.scoring import Exposure
-from sniff_test.store import Store, StoreError, checkpoint
+from sniff_test.store import ScanRow, Store, StoreError, checkpoint
 from sniff_test.workspace import UnsafeArchiveError
 
 EXIT_OK = 0
@@ -393,11 +393,21 @@ def _history(args: argparse.Namespace, out: Console, err: Console) -> int:
         err.print(f"[red]🐕 history needs --store (or ${STORE_ENV})[/]")
         return EXIT_ERROR
     rows = store.history(args.repo, limit=args.limit)
+    # (0.15.1, issue #41) each scan's readings, worked out from its stored findings as the
+    # panel does, in place of the 0-100 score
+    rows = [replace(r, readings=readings.compute(store.report(r.id)).to_dict()) for r in rows]
     if args.json:
-        sys.stdout.write(json.dumps([asdict(r) for r in rows], indent=2) + "\n")
+        sys.stdout.write(json.dumps([_history_json(r) for r in rows], indent=2) + "\n")
     else:
         human.render_history(rows, out)
     return EXIT_OK
+
+
+def _history_json(r: ScanRow) -> dict:
+    d = {k: v for k, v in asdict(r).items() if k not in ("score", "verdict")}
+    d["verdict"] = readings.verdict(r.readings or {})
+    d["deprecated"] = {"score": r.score}
+    return d
 
 
 AI_MODES = ("summary", "deep")
@@ -725,14 +735,19 @@ def main(argv: list[str] | None = None) -> int:
         sid = store.save(report, inputs=result.inputs, source=result.source)
         if not args.json:
             err.print(f"🐕 stored as scan #{sid} in {escape(str(store.path))}")
+    # (0.15.1, issue #41) the file and --json say what the console says: the readings,
+    # their verdict and what the app touches (export); the store keeps the stored form
+    shown_report = export(report)
     if args.output:
         with open(args.output, "w", encoding="utf-8") as fh:  # noqa: PTH123
-            json.dump(report, fh, indent=2)
+            json.dump(shown_report, fh, indent=2)
     if args.json:
-        sys.stdout.write(json.dumps(report, indent=2) + "\n")
-    rd = readings.compute(report).to_dict()  # --exposure public counts as on the internet
+        sys.stdout.write(json.dumps(shown_report, indent=2) + "\n")
+    rd = shown_report["readings"]  # --exposure public counts as on the internet
     if not args.json:
-        human.render(result, out, verbose=args.verbose, readings_of=rd)
+        human.render(
+            result, out, verbose=args.verbose, readings_of=rd, touches_of=shown_report["touches"]
+        )
     level = {"none": 0, "possible": 1, "found": 2}.get(str(rd["threat_level"]), 0)
     if args.fail_on and level >= {"possible": 1, "found": 2}[args.fail_on]:
         return EXIT_BELOW_THRESHOLD

@@ -14,7 +14,6 @@ from sniff_test.diff import HEADLINE_MAX
 from sniff_test.fetch import retry
 from sniff_test.models import AnalyzerState, Finding, Severity, Tag
 from sniff_test.report.json_report import ScanResult, ordered, sanitize_untrusted
-from sniff_test.scoring import VERDICTS
 
 if TYPE_CHECKING:
     from sniff_test.releases import Timeline
@@ -28,12 +27,14 @@ _SEV_STYLE = {
     Severity.LOW: "cyan",
     Severity.INFO: "dim",
 }
-_VERDICT_STYLE = {
-    "good_boy": "green",
-    "kinda_sus": "yellow",
-    "very_sus": "dark_orange",
-    "bork": "red",
-}
+
+# (0.15.1) the readings' dog words, as ui.verdict_line starts them
+_DOG = {"bork": "🚨", "grrrrr": "🐕", "good_boy": "🦴", "needs_training": "🐾", "needs_leash": "🦮"}
+
+
+def _num(x: object) -> str:
+    return f"{float(x or 0):g}"
+
 
 # One-liners keyed by rule; shown at most a few per report. Flavor, never substance.
 _QUIPS = {
@@ -140,6 +141,7 @@ def render(
     console: Console,
     verbose: bool = False,
     readings_of: dict | None = None,
+    touches_of: list | None = None,
 ) -> None:
     from sniff_test.ui import _SOURCE  # the panel's plain words for where the code came from
 
@@ -188,8 +190,9 @@ def render(
             for problem in a.problems[:5]:  # (0.14.0) files it couldn't fetch, in plain words
                 console.print(Text("  " + retry.plain(problem), style="yellow"))
 
-    # (0.15) the two readings first; the capability score after them, without dog words
-    # (his decision 2026-11-20: what the code openly uses, not a judgment)
+    # (0.15) the two readings first; (0.15.1, issue #41) then what the app touches, in place
+    # of the 0-100 capability score, which added everything up into a number that didn't
+    # mean much either way
     from sniff_test.ui import readings_band, verdict_line
 
     rd = readings_of or {}
@@ -205,10 +208,10 @@ def render(
         )
         if rd.get("threat_reason") and level != "none":
             body.append(f"\nIt {rd['threat_reason']}.", style)
-    body.append(
-        f"\nCapability score: {s.score}/100 (what the code openly uses, not a judgment)",
-        "dim",
-    )
+    if touches_of is not None:
+        from sniff_test.does import touches_line
+
+        body.append(f"\n{touches_line(touches_of)}", "dim")
     if not s.complete:
         body.append("\nThe scan didn't finish. Some checks did not run.", style="yellow")
     console.print(Panel(body, expand=False, border_style=style))
@@ -222,9 +225,13 @@ def render_history(rows: list[ScanRow], console: Console) -> None:
     if not rows:
         console.print("🐕 No stored scans yet.")
         return
-    emoji = {v.key: v.emoji for _, v in VERDICTS}
+    from sniff_test import readings
+    from sniff_test.ui import readings_band
+
     for r in rows:
-        style = _VERDICT_STYLE.get(r.verdict, "")
+        rd = r.readings or {}
+        v = readings.verdict(rd)
+        style = {"orange": "dark_orange"}.get(b := readings_band(rd), b)
         name = sanitize_untrusted(r.repo or r.source, 80)
         ref = sanitize_untrusted(r.ref or "?", 60)
         extra = [r.kind, r.scanned_at[:16].replace("T", " ")]
@@ -233,7 +240,8 @@ def render_history(rows: list[ScanRow], console: Console) -> None:
         if not r.complete:
             extra.append("incomplete")
         console.print(
-            f"[bold]@{r.id}[/]  [{style}]{r.score:>3} {emoji.get(r.verdict, '')}[/]  "
+            f"[bold]@{r.id}[/]  [{style}]{_DOG.get(v['key'], '')} {v['label']}[/] "
+            f"[dim]T {_num(rd.get('threat'))} · E {_num(rd.get('exposure'))}[/]  "
             f"{escape(name)}@{escape(ref)}  [dim]{escape(' · '.join(extra))}[/]",
             soft_wrap=True,
         )
@@ -378,15 +386,18 @@ def render_diff(d: dict, console: Console, verbose: bool = False) -> None:
         else f"{_side_label(a)} → {_side_label(b)}"
     )
     console.print(Text.assemble("🐕 sniff diff · ", (sanitize_untrusted(title, 200), "bold")))
-    delta = d["score"]["delta"]
-    style = "red" if delta < 0 else "green" if delta > 0 else "dim"
-    console.print(
-        Text.assemble(
-            f"Score {a['score']} → {b['score']} ",
-            (f"({delta:+d})" if delta else "(=)", style),
-            f"   {a['verdict']['label']} → {b['verdict']['label']}",
+    # (0.15.1, issue #41) the two readings, in place of the 0-100 score
+    ra, rb = a["readings"], b["readings"]
+    for name, key, lvl in (("Threat", "threat", "threat_level"),
+                           ("Exposure", "exposure", "exposure_level")):  # fmt: skip
+        up, down = rb[key] > ra[key], rb[key] < ra[key]
+        console.print(
+            Text.assemble(
+                f"{name}: {ra[lvl]} ({_num(ra[key])}) → {rb[lvl]} ({_num(rb[key])}) ",
+                ("(up)", "red") if up else ("(down)", "green") if down else ("(=)", "dim"),
+            )
         )
-    )
+    console.print(f"{a['verdict']['label']} → {b['verdict']['label']}")
     for w in d["warnings"]:
         console.print(f"[yellow]⚠ {escape(w)}[/]")
     if not b["complete"] or not a["complete"]:

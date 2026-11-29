@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-DIFF_VERSION = 1
+DIFF_VERSION = 2  # (0.15.1, issue #41) readings in place of the score
 SUBJECT = "@subject"
 _SEV = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 _EVIDENCE = {"declared": 1, "possible": 2, "proven": 3, "observed": 4}
@@ -590,15 +590,27 @@ def coverage_changes(old: dict, new: dict) -> list[Change]:
 # --- entry point -----------------------------------------------------------------------
 
 
+def _old_score(r: dict[str, Any]) -> int | None:
+    """The 0-100 score: a stored report's, or one `scan -o` wrote since 0.15.1."""
+    if "score" in r:
+        return r["score"]
+    return (r.get("deprecated") or {}).get("score")
+
+
 def _side(r: dict[str, Any]) -> dict[str, Any]:
+    from sniff_test import readings
+
     t = r["target"]
+    # (0.15.1, issue #41) worked out from the findings, as the panel does, so a stored
+    # report and a file `scan -o` wrote compare the same way
+    rd = readings.compute(r).to_dict()
     return {
         "repo": t.get("repo") or t.get("input"),
         "ref": t.get("ref"),
         "commit_sha": t.get("commit_sha"),
         "kind": t.get("kind"),
-        "score": r["score"],
-        "verdict": r["verdict"],
+        "readings": {k: rd[k] for k in ("threat", "threat_level", "exposure", "exposure_level")},
+        "verdict": readings.verdict(rd),
         "complete": r["complete"],
         "exposure": r.get("exposure"),
         "ha_version": r.get("ha_version"),
@@ -943,9 +955,18 @@ def what_sentence(items: list[dict[str, Any]]) -> str:
     return text[0].upper() + text[1:] + "."
 
 
+def _score_change(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any] | None:
+    a, b = _old_score(old), _old_score(new)
+    if a is None or b is None:
+        return None
+    return {"from": a, "to": b, "delta": b - a}
+
+
 def diff(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     warnings = []
-    if old.get("schema_version") != new.get("schema_version"):
+    # (0.15.1) a stored report (1) and what `scan -o` writes (2) carry the same findings
+    va, vb = old.get("schema_version"), new.get("schema_version")
+    if va != vb and not {va, vb} <= {1, 2}:
         warnings.append("the reports use different schema versions")
     if old.get("exposure") != new.get("exposure"):
         warnings.append("the scans used different --exposure settings")
@@ -994,7 +1015,7 @@ def diff(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
         "diff_version": DIFF_VERSION,
         "from": a,
         "to": b,
-        "score": {"from": a["score"], "to": b["score"], "delta": b["score"] - a["score"]},
+        "deprecated": {"score": _score_change(old, new)},
         "warnings": warnings,
         "headline_rank": HEADLINE_RANK,
         "untrusted_fields": [

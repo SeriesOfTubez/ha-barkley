@@ -93,7 +93,7 @@ From top to bottom:
 - **Everything it uses inside Home Assistant:** the services, views and events it hooks
   into.
 - **History:** every stored scan of this app, newest first, and the link to the
-  technical report (raw JSON), which includes the capability score.
+  technical report (raw JSON), with the same readings the page shows.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/picture-dark.png"><img src="images/picture-light.png" alt="What it touches: the picture of an app with a found threat"></picture>
 

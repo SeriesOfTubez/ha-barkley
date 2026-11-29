@@ -54,6 +54,7 @@ from sniff_test.fetch.github import GitHubError, NotFoundError, RateLimit, RateL
 from sniff_test.releases import ReleasesError
 from sniff_test.report import ai as report_ai
 from sniff_test.report import ai_context, ai_words, context
+from sniff_test.report.json_report import export as json_export
 from sniff_test.report.json_report import sanitize_untrusted
 from sniff_test.store import ScanRow, Store, StoreError
 
@@ -3061,6 +3062,11 @@ class Panel:
                               always=s.show_minor, quiet_months=s.quiet_months,
                               build_tool=float(s.build_tool_points))  # fmt: skip
 
+    def export(self, rep: dict[str, Any]) -> dict[str, Any]:
+        """The raw JSON download: json_report.export with this panel's settings."""
+        s = self._inputs().settings
+        return json_export(rep, network=s.network, build_tool=float(s.build_tool_points))
+
     def overlay_rows(self, rows: list[ScanRow]) -> list[ScanRow]:
         """Index rows with their readings (Store.overlay), from the store's findings index:
         no report is parsed. Kept until an input changes."""
@@ -3333,8 +3339,8 @@ class Panel:
                     if m := re.fullmatch(r"/scan/(\d+)(\.json)?", url.path):
                         sid = int(m[1])
                         report = panel.store.report(sid)
-                        if m[2]:
-                            body = json.dumps(report, indent=2).encode()
+                        if m[2]:  # (0.15.1, issue #41) the readings, as the page shows them
+                            body = json.dumps(panel.export(report), indent=2).encode()
                             return self._send(200, body, "application/json")
                         q = urllib.parse.parse_qs(url.query)
                         report = panel.view(report, show_minor=(q.get("minor") or [""])[0] == "1")

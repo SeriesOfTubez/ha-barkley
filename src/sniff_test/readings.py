@@ -169,6 +169,29 @@ class Readings:
         return asdict(self)
 
 
+# (0.15.1, issue #41) The dog words as a key and a label, for the JSON and the CLI: the
+# same choice ui.verdict_line makes (his decision 2026-11-23). A threat decides them;
+# with none, Exposure does.
+VERDICTS = {
+    "found": ("bork", "BORK BORK BORK"),
+    "possible": ("grrrrr", "Grrrrr"),
+    "low": ("good_boy", "Good Boy"),
+    "medium": ("needs_training", "Needs training"),
+    "high": ("needs_leash", "Needs a leash"),
+}
+
+
+VERDICTS_KEYS = frozenset(k for k, _ in VERDICTS.values())
+
+
+def verdict(rd: dict[str, Any]) -> dict[str, str]:
+    """{"key", "label"} for a readings dict (Readings.to_dict)."""
+    t = str(rd.get("threat_level") or "none")
+    which = t if t in ("found", "possible") else str(rd.get("exposure_level") or "low")
+    key, label = VERDICTS.get(which, VERDICTS["low"])
+    return {"key": key, "label": label}
+
+
 def _is_threat(rule_id: str) -> bool:
     return kinds.is_threat(rule_id) or rule_id in EXTRA_THREAT_RULES
 

@@ -21,7 +21,11 @@ from sniff_test.models import AnalyzerResult, AnalyzerState, DepFacts, Fact, Fin
 from sniff_test.report import graph
 from sniff_test.scoring import Exposure, ScoreResult
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 1  # the stored report (store.py, the panel)
+# (0.15.1, issue #41) what `scan -o` and `scan --json` write: export() below
+EXPORT_SCHEMA_VERSION = 2
+# Keys only the 0-100 score needed; the export leaves them out
+_SCORE_ONLY = ("score", "raw_score", "verdict", "caps_applied", "score_breakdown")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩]")
 _UNTRUSTED_MAX = 300
 
@@ -313,3 +317,58 @@ def ai_brief(scan: ScanResult, findings: list[Finding]) -> dict[str, Any]:
             for f in findings
         ],
     }
+
+
+def export(
+    report: dict[str, Any], network: str = "home", build_tool: float | None = None
+) -> dict[str, Any]:
+    """(0.15.1, issue #41) The report as `scan -o` and `scan --json` write it: the Threat and
+    Exposure readings and their verdict (the console's), and what the app touches, in place
+    of the 0-100 score and its verdict. `score` and `raw_score` stay one release under
+    `deprecated`. The stored report is never changed: readings are worked out when shown
+    (shown.view), as the panel does, so a stored scan never keeps old ones. `network` and
+    `build_tool`: the panel's settings (Where Home Assistant runs, the build tool's points),
+    so its download says what its page says."""
+    from sniff_test import does, readings, shown
+
+    v = shown.view(
+        report,
+        network=network,
+        build_tool=readings.BUILD_TOOL if build_tool is None else build_tool,
+    )
+    rd = v["readings"]
+    out: dict[str, Any] = {}
+    for k, val in report.items():
+        if k == "schema_version":
+            out[k] = EXPORT_SCHEMA_VERSION
+        elif k == "score":
+            out["readings"] = rd
+            out["verdict"] = readings.verdict(rd)
+            out["touches"] = does.touches(v)
+            out["deprecated"] = {
+                "note": "The 0-100 score is gone since 0.15.1 and these go in the next "
+                "release. Use readings and touches.",
+                "score": report.get("score"),
+                "raw_score": report.get("raw_score"),
+            }
+        elif k not in _SCORE_ONLY:
+            out[k] = val
+    from sniff_test.report.ai import _READINGS_RULE
+
+    brief = dict(out.get("ai_brief") or {})
+    brief.pop("score", None)
+    if isinstance(c := brief.get("contract"), dict):
+        contract = {k: x for k, x in c.items() if k != "score_is_final"}
+        # the stored contract's first rule speaks of the score: the readings' rule takes
+        # its place, as report.ai does for the request it sends
+        contract["readings_are_final"] = True
+        contract["rules"] = [_READINGS_RULE, *list(contract.get("rules") or [])[1:]]
+        brief["contract"] = contract
+    brief["verdict"] = out["verdict"]["label"]
+    brief["readings"] = {
+        "threat": rd["threat_level"],
+        "exposure": rd["exposure_level"],
+        "exposure_out_of_10": rd["exposure"],
+    }
+    out["ai_brief"] = brief
+    return out

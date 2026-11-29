@@ -208,12 +208,15 @@ Everything else is context and isn't scored. That covers what the app can do, wh
 requests, environment variables, where its code comes from, privacy notes, the
 developer's security habits, the developer's own words and anything from the AI.
 
-### The capability score
+### The old 0–100 number
 
-The 0–100 number from before 0.15 is still worked out and stored. You find it in the
-technical report (the raw JSON link at the foot of an app's page) and in the command
-line's output, called the capability score. It counts what the code openly uses. It
-isn't a judgment, and nothing in the panel reads it.
+Until 0.15.1 the technical report (the raw JSON link at the foot of an app's page) and the
+command line still showed the 0–100 number from before 0.15, called the capability score.
+It added up what the code uses into one number that didn't mean much either way, so
+0.15.1 takes it out. They show the readings and what the app touches instead: the seven
+parts of Home Assistant in the picture on an app's page, and whether the app reads or
+changes each one. The JSON keeps the old number for one more release, under
+`deprecated`.
 
 ## Minor items
 

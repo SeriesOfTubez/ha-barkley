@@ -168,7 +168,7 @@ def test_cli_reuses_stored_scans_for_from_to(tmp_path, monkeypatch):
     args = ["diff", "acme/acme", "--from", "v1", "--to", "v2", "--ha-version", "2026.11.0"]
     assert cli.main([*args, "--store", str(db), "--json", "-o", str(out)]) == 0
     d = json.loads(out.read_text())
-    assert d["score"] == {"from": 100, "to": 75, "delta": -25}
+    assert d["deprecated"]["score"] == {"from": 100, "to": 75, "delta": -25}
     assert d["changes"]  # the edge into x.invalid is new
 
 

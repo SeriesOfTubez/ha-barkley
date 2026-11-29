@@ -229,9 +229,11 @@ gives the same readings. A found threat sets Exposure to 10. A scan that didn't 
 (a missing tool, a timeout) says so beside its readings, and Threat reads "None found so
 far".
 
-The old 0–100 number is still in the JSON report (`score`) and in the command line's
-output, as the **capability score**: it counts what the code openly uses, and it isn't a
-judgment.
+Since 0.15.1 the old 0–100 number is gone from the command line and the JSON report too.
+It added up what the code uses into one number that didn't mean much either way. In its
+place they list what the app touches (users and logins, devices, files, programs, your
+network and so on) and whether it reads or changes each one. The JSON keeps the old number
+for one more release, under `deprecated`.
 
 ## Safety model
 
@@ -377,8 +379,9 @@ uv run sniff-test history --store scans.db                      # list stored sc
 uv run sniff-test serve --store scans.db --allow 127.0.0.1      # the add-on's web panel (HA ingress)
 ```
 
-`scan` prints the two readings first, then the capability score. `--fail-on` replaced
-`--fail-under` in 0.15.
+`scan` prints the two readings, their verdict and what the app touches, and `scan -o`
+writes the same to the JSON report (`readings`, `verdict`, `touches`). `--fail-on`
+replaced `--fail-under` in 0.15.
 
 `diff` puts the few changes that matter first (new items, new data flows, evidence
 going from possible to proven, new publishers, new sites the app doesn't account for) and

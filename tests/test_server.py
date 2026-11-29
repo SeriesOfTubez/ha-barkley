@@ -1,5 +1,6 @@
 """The add-on's ingress panel: who may connect, form tokens, escaping, update jobs."""
 
+import json
 import re
 import threading
 import time
@@ -10,7 +11,7 @@ import urllib.request
 import pytest
 from test_store import EDGE, FINDING, report
 
-from sniff_test import server, ui
+from sniff_test import readings, server, ui
 from sniff_test.store import Store
 
 HOSTILE = '<script>alert(1)</script>"><img src=x onerror=alert(2)>'
@@ -116,8 +117,12 @@ def test_scan_job_stores_and_page_escapes_untrusted_text(panel):
     assert "&lt;script&gt;" in page
     assert "script-src" not in headers["Content-Security-Policy"]  # default-src 'none'
     assert headers["X-Content-Type-Options"] == "nosniff"
-    status, headers, _body = get(f"{base}/scan/{sid}.json")
+    status, headers, body = get(f"{base}/scan/{sid}.json")
     assert headers["Content-Type"].startswith("application/json")
+    # (0.15.1, issue #41) the download has the page's readings, not the 0-100 score
+    got = json.loads(body)
+    assert got["verdict"]["key"] in readings.VERDICTS_KEYS and "readings" in got
+    assert "score" not in got and got["deprecated"]["score"] == 75
 
     status, headers = post(base + "/scan", {"repo": "acme/acme", "ref": "v1", "token": token(base)})
     assert status == 303

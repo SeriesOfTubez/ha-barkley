@@ -7,8 +7,8 @@ app opens up (low Exposure). Barkley doesn't replace reading the code yourself.
 **Where did the 0–100 score go?**
 Since 0.15 each app has two readings instead: Threat (signs of malicious behavior) and
 Exposure (what it opens up to someone who isn't an administrator). Everything else is
-listed as context and isn't scored. The old number is still in the technical report and
-the command line, as the capability score. See
+listed as context and isn't scored. Since 0.15.1 the technical report and the command
+line don't show it either: they list what the app touches. See
 [What gets checked and how the readings work](Checks-and-scoring.md).
 
 **Where are Accept, Mark reviewed, Malware check only and Addresses you trust?**

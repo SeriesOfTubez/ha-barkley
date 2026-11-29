@@ -34,8 +34,9 @@ where it comes from: **Barkley's scan**, **The developer's words** or **AI**. Th
 developer's words, and the AI's summary of them ("AI inferred"), are never shown beside
 a found or possible threat. Nothing from the developer or the AI changes a reading.
 
-The old number is still in the technical report (the raw JSON link at the foot of an
-app's page), as the capability score: what the code openly uses, not a judgment.
+Since 0.15.1 the technical report (the raw JSON link at the foot of an app's page) has
+the same readings the page shows and what the app touches, in place of the old number.
+It keeps the old number for one more release, under `deprecated`.
 
 **What changed from 0.14:** reviews are gone (Accept, Mark reviewed, Accept all), and so
 are Malware check only, Addresses you trust and Paranoid mode. On its first start 0.15
