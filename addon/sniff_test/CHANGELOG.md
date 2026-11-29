@@ -3,6 +3,56 @@
 Barkley is AI-assisted. The full release notes are on GitHub:
 https://github.com/SeriesOfTubez/ha-barkley/releases
 
+## 0.15.1
+
+This release changes what a scan finds, so your apps are sniffed again after the update.
+
+**The JSON report and the command line say what the panel says**
+
+- The JSON report (`scan -o`, `scan --json` and the Technical report link on an app's
+  page) has the Threat and Exposure readings and a verdict that matches the console and
+  the panel. Before, it still had the old 0–100 score and its verdict, so a clean app
+  could read as Very Sus there.
+- The old 0–100 number is gone from the command line and the JSON. It added everything
+  the code uses into one number that didn't mean much either way. In its place they list
+  what the app touches, the seven parts of Home Assistant in the picture on an app's
+  page, and whether it reads or changes each one. The JSON keeps `score` and `raw_score`
+  for one more release, under `deprecated`, and its `schema_version` is 2.
+- `sniff-test history` and `sniff-test diff` show the readings in place of the score.
+
+**Fewer false alarms**
+
+- A `compile()` whose result is thrown away, such as a check for syntax errors before a
+  reload, no longer counts as running code built while the app runs.
+- An integration importing its own package (`import_module(__package__)`) no longer
+  counts as loading code whose name it works out.
+- A card that builds its address as `"".concat(location.origin, "/api/…")`, the way
+  Babel writes `${location.origin}/api/…`, is now seen to stay on Home Assistant.
+
+**Webhooks**
+
+- A webhook registered without `local_only=True` counts as reachable from outside your
+  home network. That's Home Assistant's default; before, only one that set
+  `local_only=False` counted.
+- A webhook whose handler always checks a key counts less toward Exposure, and one whose
+  address is written in the code counts more: anyone who reads the code can use it.
+- A page that opens without Home Assistant's login is described in plainer words.
+
+**Other changes**
+
+- The app's Documentation tab and its link point to the new website,
+  https://ha-barkley.github.io/, where the docs now live.
+- PyYAML 6.0.4, which fixes slow expansion of YAML merge keys. Barkley reads YAML from
+  the repos it scans.
+
+**Fixes from the issue tracker**
+
+- The JSON report says Very Sus where the console says Good Boy (#41).
+- A card's upload to Home Assistant's own image API flagged as sending the login token
+  off-box (#43).
+- Auto-sniff: an update that was already in the store could finish before it was
+  recorded, and its notification was lost.
+
 ## 0.15.0
 
 This release changes what a scan finds, so scans made by 0.14 aren't reused. After the
