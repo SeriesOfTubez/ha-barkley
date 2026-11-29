@@ -212,7 +212,7 @@ def fetch_remote(
     tarball = ws / "source.tar.gz"
     gh.tarball(owner, name, sha, tarball)
     src_dir = new_subdir(ws, "source")
-    extract(tarball, src_dir)
+    links = [str(src_dir / n) for n in extract(tarball, src_dir)]  # (0.15.1, #44)
     source_root = single_top_dir(src_dir)
     hacs = _read_json(source_root / "hacs.json")
     kind = kind or detect_kind(source_root, hacs)
@@ -228,7 +228,7 @@ def fetch_remote(
             asset_path = ws / "asset.zip"
             artifact_sha = gh.download(assets[filename]["url"], asset_path)
             downloads = _count(assets[filename])
-            extract(asset_path, install)
+            links += [str(install / n) for n in extract(asset_path, install)]
             root = install
             install_source = "release_asset"
         else:
@@ -282,6 +282,7 @@ def fetch_remote(
         stars=_count(repo, "stargazers_count"),
         downloads=downloads,
         signature=signature,
+        skipped_links=links,
     )
 
 
@@ -295,7 +296,7 @@ def fetch_local(source: str, ws: Path, kind: TargetKind | None = None) -> Target
     if not path.is_dir():
         raise FetchError(f"not a directory: {source}")
     src_dir = new_subdir(ws, "source")
-    copy_tree_safely(path, src_dir)
+    links = [str(src_dir / n) for n in copy_tree_safely(path, src_dir)]  # (0.15.1, #44)
     hacs = _read_json(src_dir / "hacs.json")
     kind = kind or detect_kind(src_dir, hacs)
     notes: list[Finding] = []
@@ -316,6 +317,7 @@ def fetch_local(source: str, ws: Path, kind: TargetKind | None = None) -> Target
         install_source="local",
         domain=_manifest_domain(root) if kind is TargetKind.INTEGRATION else None,
         notes=notes,
+        skipped_links=links,
     )
 
 

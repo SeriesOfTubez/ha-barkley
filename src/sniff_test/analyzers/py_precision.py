@@ -28,6 +28,7 @@ import ast
 import dataclasses
 import functools
 import json
+import os
 import re
 from collections.abc import Callable
 from importlib import resources
@@ -1343,3 +1344,391 @@ def keyed_webhook(f: Finding, how: str | None, fixed: str | None = None) -> Find
             ),
         )
     return dataclasses.replace(f, message=f"{f.message}{words}")
+
+
+# --- (0.15.1, #44) a login-free view that only serves the app's own files ------------------
+
+VIEW_RULE = "ha-unauth-view"
+STATIC_RULE = "ha-unauth-static"
+_SERVE_METHODS = frozenset({"get", "head"})
+_ALL_METHODS = _SERVE_METHODS | {"post", "put", "patch", "delete", "options"}
+_NOT_FOUND = re.compile(r"(?:^|\.)HTTP(?:NotFound|Forbidden|BadRequest|Gone)$")
+_WRITE_ATTRS = frozenset({"write_text", "write_bytes", "symlink_to", "hardlink_to", "rename",
+                          "replace", "touch", "link_to"})  # fmt: skip
+_WRITE_CALLS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
+                          "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link",
+                          "copy", "copy2", "copyfile", "copytree", "move", "symlink"})  # fmt: skip
+_PLAIN_PART = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$")
+
+
+def _assigned(body: list[ast.stmt]) -> dict[str, list[ast.expr]]:
+    """Every value each plain name is given in `body` (not inside nested functions)."""
+    out: dict[str, list[ast.expr]] = {}
+    for node in body:
+        for sub in (
+            ast.walk(node) if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else ()
+        ):
+            if isinstance(sub, ast.Assign):
+                for t in sub.targets:
+                    if isinstance(t, ast.Name):
+                        out.setdefault(t.id, []).append(sub.value)
+            elif isinstance(sub, ast.AnnAssign | ast.AugAssign) and isinstance(
+                sub.target, ast.Name
+            ):
+                out.setdefault(sub.target.id, []).append(sub.value or sub.target)
+    return out
+
+
+def _one(names: dict[str, list[ast.expr]], name: str) -> ast.expr | None:
+    values = names.get(name) or []
+    return values[0] if len(values) == 1 else None
+
+
+def _package_dir(
+    node: ast.expr, here: Path, consts: dict[str, list[ast.expr]], depth: int = 0
+) -> Path | None:
+    """A folder written in the code as a fixed place next to this file: `Path(__file__).parent`
+    (or `.resolve().parent`, `os.path.dirname(__file__)`) and plain names after it, or a
+    module constant holding one. None for anything else (a setting, hass.config.path…)."""
+    if depth > 4:
+        return None
+    if isinstance(node, ast.Name):
+        v = _one(consts, node.id)
+        return _package_dir(v, here, consts, depth + 1) if v is not None else None
+    if isinstance(node, ast.Attribute) and node.attr == "parent":
+        inner = node.value
+        if isinstance(inner, ast.Call) and _dotted(inner.func).endswith("resolve"):
+            inner = inner.func.value if isinstance(inner.func, ast.Attribute) else inner
+        if (
+            isinstance(inner, ast.Call)
+            and _dotted(inner.func) in ("Path", "pathlib.Path")
+            and len(inner.args) == 1
+            and _dotted(inner.args[0]) == "__file__"
+        ):
+            return here
+        up = _package_dir(node.value, here, consts, depth + 1)
+        return None if up is None else up.parent
+    if (
+        isinstance(node, ast.Call)
+        and _dotted(node.func) in ("os.path.dirname", "dirname")
+        and len(node.args) == 1
+        and _dotted(node.args[0]) == "__file__"
+    ):
+        return here
+    if (
+        isinstance(node, ast.Call)
+        and _dotted(node.func) in ("Path", "pathlib.Path")
+        and len(node.args) == 1
+        and not isinstance(node.args[0], ast.Constant)
+    ):
+        return _package_dir(node.args[0], here, consts, depth + 1)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        base = _package_dir(node.left, here, consts, depth + 1)
+        part = node.right
+        if base is not None and isinstance(part, ast.Constant) and isinstance(part.value, str):
+            return _joined_plain(base, [part.value])
+        return None
+    if isinstance(node, ast.Call) and _dotted(node.func) in ("os.path.join", "join") and node.args:
+        base = _package_dir(node.args[0], here, consts, depth + 1)
+        rest = node.args[1:]
+        if base is not None and all(isinstance(a, ast.Constant) and isinstance(a.value, str)
+                                    for a in rest):  # fmt: skip
+            return _joined_plain(base, [a.value for a in rest])  # type: ignore[attr-defined]
+    return None
+
+
+def _joined_plain(base: Path, parts: list[str]) -> Path | None:
+    out = base
+    for p in parts:
+        for seg in p.split("/"):
+            if not _PLAIN_PART.fullmatch(seg) or seg in (".", ".."):
+                return None
+            out = out / seg
+    return out
+
+
+_Names = dict[str, list[ast.expr]]
+
+
+def _served(
+    node: ast.expr, here: Path, local: _Names, consts: _Names, params: set[str]
+) -> tuple[Path, str, str] | None:
+    """(folder, the parameter, the name holding the path) for `FOLDER / param`,
+    `os.path.join(FOLDER, param)` or `FOLDER.joinpath(param)`, directly or in one name."""
+    holder = ""
+    if isinstance(node, ast.Name) and node.id not in params:
+        holder = node.id
+        v = _one(local, node.id)
+        if v is None:
+            return None
+        node = v
+    folder = param = None
+    if (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Div)
+        and isinstance(node.right, ast.Name)
+    ):
+        folder, param = node.left, node.right.id
+    elif (
+        isinstance(node, ast.Call)
+        and len(node.args) == 2
+        and isinstance(node.args[1], ast.Name)
+        and _dotted(node.func) in ("os.path.join", "join")
+    ):
+        folder, param = node.args[0], node.args[1].id
+    elif (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "joinpath"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+    ):
+        folder, param = node.func.value, node.args[0].id
+    if folder is None or param not in params:
+        return None
+    where = _package_dir(folder, here, {**consts, **local})
+    return (where, param, holder) if where is not None else None
+
+
+def _stops(body: list[ast.stmt]) -> bool:
+    """The branch ends the request: its last statement returns or raises."""
+    return bool(body) and isinstance(body[-1], ast.Return | ast.Raise)
+
+
+def _guard(test: ast.expr, param: str, holder: str) -> bool:
+    """A test that refuses a name leaving the folder: `Path(p).name != p`,
+    `os.path.basename(p) != p`, `path.parent != FOLDER`, `not path.is_relative_to(…)`."""
+    for node in ast.walk(test):
+        if (
+            isinstance(node, ast.Compare)
+            and len(node.ops) == 1
+            and isinstance(node.ops[0], ast.NotEq)
+        ):
+            sides = [node.left, node.comparators[0]]
+            names = {s.id for s in sides if isinstance(s, ast.Name)}
+            for s in sides:
+                if (
+                    isinstance(s, ast.Attribute)
+                    and s.attr == "name"
+                    and isinstance(s.value, ast.Call)
+                    and _dotted(s.value.func) in ("Path", "pathlib.Path", "PurePath")
+                    and s.value.args
+                    and _dotted(s.value.args[0]) == param
+                    and param in names
+                ):
+                    return True
+                if (
+                    isinstance(s, ast.Call)
+                    and _dotted(s.func) in ("os.path.basename", "basename")
+                    and s.args
+                    and _dotted(s.args[0]) == param
+                    and param in names
+                ):
+                    return True
+                if (
+                    holder
+                    and isinstance(s, ast.Attribute)
+                    and s.attr == "parent"
+                    and _dotted(s.value) == holder
+                ):
+                    return True
+        if (
+            holder
+            and isinstance(node, ast.UnaryOp)
+            and isinstance(node.op, ast.Not)
+            and isinstance(node.operand, ast.Call)
+            and isinstance(node.operand.func, ast.Attribute)
+            and node.operand.func.attr == "is_relative_to"
+            and holder in _dotted(node.operand.func)
+        ):
+            return True
+    return False
+
+
+def _not_found(node: ast.expr | None) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    if _NOT_FOUND.search(_dotted(node.func)):
+        return True
+    return _dotted(node.func).endswith("Response") and any(
+        k.arg == "status" and isinstance(k.value, ast.Constant) and k.value.value in (403, 404)
+        for k in node.keywords
+    )
+
+
+def _handler_serves(fn: ast.AsyncFunctionDef | ast.FunctionDef, here: Path,
+                    consts: dict[str, list[ast.expr]]) -> Path | None:  # fmt: skip
+    """The folder a handler serves from, when every return is a FileResponse of
+    FOLDER / <its URL parameter> or a not-found, and a guard before it stops any name that
+    would leave the folder. None otherwise."""
+    params = {a.arg for a in fn.args.args[2:]} | {a.arg for a in fn.args.kwonlyargs}
+    local = _assigned(fn.body)
+    if any(isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda)
+           for n in ast.walk(fn) if n is not fn):  # fmt: skip
+        return None
+    folders: set[Path] = set()
+    served: list[tuple[int, str, str]] = []
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Return):
+            continue
+        if _not_found(node.value):
+            continue
+        v = node.value
+        if isinstance(v, ast.Name):  # response = web.FileResponse(…); headers set; return it
+            v = _one(local, v.id)
+        if not (isinstance(v, ast.Call) and _dotted(v.func).endswith("FileResponse")):
+            return None
+        arg = _arg(v, 0, "path")
+        if (
+            isinstance(arg, ast.Call)
+            and _dotted(arg.func) in ("str", "os.fspath")
+            and len(arg.args) == 1
+        ):
+            arg = arg.args[0]  # str(path) is the same path
+        got = _served(arg, here, local, consts, params) if arg is not None else None
+        if got is None:
+            return None
+        folders.add(got[0])
+        served.append((node.lineno, got[1], got[2]))
+    if len(folders) != 1 or not served:
+        return None
+    for line, param, holder in served:
+        ok = any(
+            isinstance(n, ast.If) and n.lineno < line and _stops(n.body)
+            and _guard(n.test, param, holder)
+            for n in ast.walk(fn)
+        )  # fmt: skip
+        if not ok:
+            return None
+    return folders.pop()
+
+
+def _mentions(node: ast.AST, names: set[str], words: set[str]) -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name) and sub.id in names:
+            return True
+        if (
+            isinstance(sub, ast.Constant)
+            and isinstance(sub.value, str)
+            and any(w in sub.value for w in words)
+        ):
+            return True
+    return False
+
+
+_OPEN_CALLS = frozenset({"open", "io.open", "aiofiles.open", "os.open", "codecs.open"})
+
+
+def _arg(call: ast.Call, i: int, kw: str) -> ast.expr | None:
+    if len(call.args) > i:
+        return call.args[i]
+    return next((k.value for k in call.keywords if k.arg == kw), None)
+
+
+def _may_write(mode: ast.expr | None, how: str) -> bool:
+    """Whether an open() may write: any mode but a plain read one. `os.open` takes flags."""
+    if how == "os.open":
+        return not (mode is not None and _dotted(mode) in ("os.O_RDONLY", "O_RDONLY"))
+    if mode is None:
+        return False
+    return not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)
+                and set(mode.value) <= set("rbt"))  # fmt: skip
+
+
+def _writes_into(res: Resolver, names: set[str], words: set[str]) -> bool:
+    """Whether any of the integration's code writes, copies, moves or links a file whose
+    path mentions the served folder: its constant, `__file__`, or the folder's name. A
+    write whose path is a name given such a value in the same function counts too."""
+    files = sorted(p for p in res.root.rglob("*.py") if p.is_file())[:500]
+    for p in files:
+        tree = res.tree(str(p.relative_to(res.root)))
+        if tree is None:
+            continue
+        for fn in [tree, *(n for n in ast.walk(tree)
+                           if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef))]:  # fmt: skip
+            local = _assigned(fn.body)
+            seeds = names | {"__file__"}
+            tainted = set(names) | {
+                k for k, vs in local.items() if any(_mentions(v, seeds, words) for v in vs)
+            }
+            for node in ast.walk(fn):
+                targets: list[ast.AST] = []
+                if isinstance(node, ast.Attribute) and node.attr in _WRITE_ATTRS:
+                    targets.append(node.value)
+                elif isinstance(node, ast.Call):
+                    name = _dotted(node.func)
+                    if name in _WRITE_CALLS:
+                        targets.extend(node.args)
+                    elif name in _OPEN_CALLS and node.args:
+                        if _may_write(_arg(node, 1, "mode"), name):
+                            targets.append(node.args[0])
+                    elif (
+                        isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "open"
+                        and _may_write(_arg(node, 0, "mode"), "path.open")
+                    ):
+                        targets.append(node.func.value)
+                if any(_mentions(t, tainted | {"__file__"}, words) for t in targets):
+                    return True
+    return False
+
+
+def static_view(f: Finding, res: Resolver, skipped_links: list[str]) -> Finding | None:
+    """(0.15.1, #44) An `ha-unauth-view` that only serves the app's own files becomes
+    `ha-unauth-static` (info, never counted in Exposure). All of these must hold, or the
+    finding stays as it is:
+    - the view answers GET (and HEAD) only, and every answer is a FileResponse of
+      FOLDER / <a URL parameter>, or a not-found;
+    - FOLDER is a fixed place inside the integration, worked out from `__file__` in the
+      code (never a setting or Home Assistant's config folder);
+    - before it serves, the handler stops a name that would leave the folder;
+    - nothing in the integration writes, copies, moves or links a file into that folder
+      (a secret copied there would be served without a login);
+    - the repository had no symbolic link in that folder (Barkley skips links when it
+      unpacks a repo, but Home Assistant would follow one)."""
+    if f.rule_id != VIEW_RULE or not f.file or not f.line:
+        return None
+    tree = res.tree(f.file)
+    if tree is None:
+        return None
+    cls = next((n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)
+                and (n.lineno == f.line or any(d.lineno == f.line for d in n.decorator_list))),
+               None)  # fmt: skip
+    if cls is None:
+        return None
+    methods = [n for n in cls.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+               and n.name in _ALL_METHODS]  # fmt: skip
+    if not methods or any(m.name not in _SERVE_METHODS for m in methods):
+        return None
+    here = (res.root / f.file).resolve().parent
+    consts = _assigned([*tree.body, *cls.body])
+    found = {_handler_serves(m, here, consts) for m in methods}
+    folder = found.pop() if len(found) == 1 else None
+    if folder is None:
+        return None
+    try:
+        folder.resolve().relative_to(res.root)
+    except ValueError:
+        return None
+    for link in skipped_links:
+        if Path(os.path.realpath(link)).is_relative_to(folder.resolve()):
+            return None
+    names = {
+        k for k, vs in consts.items() if any(_package_dir(v, here, consts) == folder for v in vs)
+    }
+    if _writes_into(res, names, {folder.name}):
+        return None
+    rel = folder.resolve().relative_to(res.root)
+    return dataclasses.replace(
+        f,
+        rule_id=STATIC_RULE,
+        title="Serves its own files without a login",
+        severity=Severity.INFO,
+        message=(
+            f"A page that opens without logging in to Home Assistant, but only hands out the "
+            f"files in its own folder ({rel}/), the same files that come with the app. It "
+            "refuses any name that would leave that folder, and nothing in the app writes "
+            "into it. Browsers load a dashboard card's or panel's code without the login, "
+            "which is why apps do this."
+        ),
+    )

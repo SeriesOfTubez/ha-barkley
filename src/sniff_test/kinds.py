@@ -74,6 +74,7 @@ MINOR = frozenset(
         "ha-auth-list-users",  # names only, no credentials
         "ha-foreign-entry-options",  # filters and device choices; credentials are in .data
         "ha-own-storage-path",  # its own files only
+        "ha-unauth-static",  # (0.15.1, #44) hands out only its own shipped files
         "dep-build-tool-vuln",  # the tool never ships in the card
         "py-runtime-pip-listed",  # the same libraries Barkley already checked
         "telemetry-usage",  # disclosed or optional; hidden reporting stays counted

@@ -28,6 +28,11 @@ This release changes what a scan finds, so your apps are sniffed again after the
   counts as loading code whose name it works out.
 - A card that builds its address as `"".concat(location.origin, "/api/…")`, the way
   Babel writes `${location.origin}/api/…`, is now seen to stay on Home Assistant.
+- A page without Home Assistant's login that only hands out the app's own files, such
+  as its card or panel code, no longer counts toward Exposure. Barkley checks that it
+  serves a fixed folder inside the app, refuses any name that would leave it, that
+  nothing in the app writes into that folder, and that the folder holds no links to
+  other files. If any of that doesn't hold, the page counts as before.
 
 **Webhooks**
 
@@ -38,8 +43,17 @@ This release changes what a scan finds, so your apps are sniffed again after the
   address is written in the code counts more: anyone who reads the code can use it.
 - A page that opens without Home Assistant's login is described in plainer words.
 
+**An app's page**
+
+- The card at the top is tidier. The kind and version sit beside the name, the verdict
+  has a mark in its color, and Sniff again is a button at the top right. The facts are
+  one quieter row, and a strip under the readings says how the app was checked, with
+  Other versions and Check advisories again beside it.
+
 **Other changes**
 
+- The list's header links to Barkley's website and to its GitHub repository, which
+  moves to https://github.com/ha-barkley/ha-barkley.
 - The app's Documentation tab and its link point to the new website,
   https://ha-barkley.github.io/, where the docs now live.
 - PyYAML 6.0.4, which fixes slow expansion of YAML merge keys. Barkley reads YAML from
@@ -50,6 +64,8 @@ This release changes what a scan finds, so your apps are sniffed again after the
 - The JSON report says Very Sus where the console says Good Boy (#41).
 - A card's upload to Home Assistant's own image API flagged as sending the login token
   off-box (#43).
+- A view that serves an integration's own frontend files counted as a page without a
+  login (#44).
 - Auto-sniff: an update that was already in the store could finish before it was
   recorded, and its notification was lost.
 

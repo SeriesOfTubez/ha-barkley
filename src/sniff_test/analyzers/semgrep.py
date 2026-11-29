@@ -436,6 +436,9 @@ def _precise(findings: list[Finding], root: Path, target: Target) -> list[Findin
             fixed = py_precision.webhook_fixed_id(f, res)
             out.append(py_precision.keyed_webhook(f, how, fixed) if how or fixed else f)
             continue
+        if (static := py_precision.static_view(f, res, target.skipped_links)) is not None:
+            out.append(static)  # (0.15.1, #44) only its own files, nothing written there
+            continue
         if (checked := py_precision.token_check_only(f, res)) is not None:
             out.append(checked)  # (#21) a token check, not a reach into the auth store
             continue

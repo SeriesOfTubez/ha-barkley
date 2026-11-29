@@ -461,6 +461,18 @@ RULES: dict[str, Explanation] = {
         "Usually not. It matters more if your Home Assistant is reachable from the internet.",
         "Page without login",
     ),
+    "ha-unauth-static": _E(
+        "Serves its own files without a login",
+        "The app adds an address that opens without logging in, but it only hands out the "
+        "files in its own folder: the same files that come with the app, such as the code "
+        "of its dashboard card or panel. Barkley checked that it refuses any name that "
+        "would leave that folder, that nothing in the app writes into it, and that the "
+        "folder holds no links to other files. Browsers load that kind of code without "
+        "Home Assistant's login, which is why apps do this.",
+        "No. Anyone can already read these files where the app is published. Barkley shows "
+        "this for information and doesn't count it.",
+        "Own files without login",
+    ),
     "ha-cors-allowed": _E(
         "Lets other websites call one of its pages",
         "The app allows web pages on other sites to call one of its Home Assistant pages "

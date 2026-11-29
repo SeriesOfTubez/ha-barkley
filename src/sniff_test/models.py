@@ -303,3 +303,7 @@ class Target:
     # (0.15) GitHub's verdict on the scanned commit's signature (fetch/github.signature_state):
     # {"state": github | developer | unsigned | unverified, "reason"?}; None for local scans
     signature: dict[str, str] | None = None
+    # (0.15.1, #44) symbolic links Barkley skipped when it unpacked or copied the code, as
+    # full paths in the workspace: a link is never read, but Home Assistant would follow
+    # one, so a login-free view serving a folder that had one keeps counting
+    skipped_links: list[str] = field(default_factory=list)
