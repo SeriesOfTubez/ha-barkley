@@ -317,8 +317,8 @@ a.button:hover { filter:brightness(1.08); }
 .dname { flex:1 1 16em; min-width:0; display:flex; flex-direction:column; gap:var(--s1); }
 .dtitle { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s1) var(--s2); }
 .dtitle h1 { margin-right:var(--s1); overflow-wrap:anywhere; }
-.nchip { font-size:var(--t-xs); line-height:16px; color:var(--muted); padding:2px var(--s2);
-  border:1px solid var(--line); border-radius:999px; white-space:nowrap; }
+.nchip { font-size:var(--t-xs); line-height:20px; color:var(--muted); padding:0 var(--s2);
+  border:1px solid var(--line); border-radius:var(--r4); white-space:nowrap; }
 .mono { font-family:var(--mono); }
 .rdhead .verdict { display:flex; align-items:center; gap:var(--s2); font-size:var(--t-md); }
 .rdhead .verdict svg { flex:none; }
