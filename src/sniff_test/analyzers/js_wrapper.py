@@ -720,6 +720,21 @@ def _assignments(name: str, ctx: _HaContext) -> list[str] | None:
     return values
 
 
+# (0.15.1, from a report) Babel writes a template literal `${a}/x` as "".concat(a, "/x")
+_EMPTY_CONCAT = re.compile(r"""^(["'])\1\s*+\.concat\s*+\(""")
+
+
+def _empty_concat(expr: str) -> str | None:
+    """`"".concat(a, b, …)` as `a + b + …`, the same string; None for anything else."""
+    if (m := _EMPTY_CONCAT.match(expr)) is None or _closing(expr, m.end() - 1) != len(expr) - 1:
+        return None
+    inner = expr[m.end() : -1]
+    cuts = _scan_top(inner, ",")
+    starts, ends = [0, *(c + 1 for c in cuts)], [*cuts, len(inner)]
+    parts = [inner[a:b].strip() for a, b in zip(starts, ends, strict=True)]
+    return " + ".join(parts) if parts and all(parts) else None
+
+
 def _ha_url(expr: str, ctx: _HaContext, depth: int = 0) -> bool:
     """Does the URL `expr` stay on Home Assistant's own origin, every way it can be built?"""
     ctx.steps += 1
@@ -728,6 +743,8 @@ def _ha_url(expr: str, ctx: _HaContext, depth: int = 0) -> bool:
     expr = _unwrap(expr)
     if expr in ('""', "''", "``") or _SAFE_START.match(expr):
         return True
+    if (joined := _empty_concat(expr)) is not None:
+        return _ha_url(joined, ctx, depth + 1)
     q = _scan_top(expr, "?")
     if q and not expr.startswith("?", q[0] + 1) and not expr.startswith(".", q[0] + 1):
         colon = [c for c in _scan_top(expr, ":") if c > q[0]]
