@@ -434,7 +434,9 @@ def _precise(findings: list[Finding], root: Path, target: Target) -> list[Findin
             # (0.15.1) a key, an address anyone can read in the code, or just the address
             how = py_precision.webhook_key(f, res)
             fixed = py_precision.webhook_fixed_id(f, res)
-            out.append(py_precision.keyed_webhook(f, how, fixed) if how or fixed else f)
+            # (0.15.1, his rule 2026-11-29) a key written in the code is a leaked one
+            in_code = how == "always" and py_precision.webhook_key_in_code(f, res)
+            out.append(py_precision.keyed_webhook(f, how, fixed, in_code) if how or fixed else f)
             continue
         if (static := py_precision.static_view(f, res, target.skipped_links)) is not None:
             out.append(static)  # (0.15.1, #44) only its own files, nothing written there

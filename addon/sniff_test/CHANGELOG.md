@@ -41,6 +41,10 @@ This release changes what a scan finds, so your apps are sniffed again after the
   `local_only=False` counted.
 - A webhook whose handler always checks a key counts less toward Exposure, and one whose
   address is written in the code counts more: anyone who reads the code can use it.
+- A webhook key written in the code counts like an address written in the code: anyone
+  who reads the code has it. That covers a key compared directly, a constant holding
+  one, and an HMAC or JWT key. A key read from the app's settings, secrets or the
+  environment still counts as a key.
 - A page that opens without Home Assistant's login is described in plainer words.
 
 **An app's page**

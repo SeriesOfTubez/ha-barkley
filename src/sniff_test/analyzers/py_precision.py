@@ -1305,6 +1305,156 @@ def webhook_key(f: Finding, res: Resolver) -> str | None:
     return best
 
 
+# (0.15.1, his rule 2026-11-29) a key written in the code is a leaked credential, like an
+# address written in the code. Shorter strings, or ones with a space, are a format word
+# ("Bearer", "sha256=") rather than a key.
+_MIN_KEY = 8
+_NOT_KEY = re.compile(r"^(?:Bearer|Basic|Token|sha1=|sha256=|sha512=)", re.I)
+
+
+def _class_literal(cls: ast.ClassDef | None, rel: str, name: str, res: Resolver) -> str | None:
+    """`self.X` / `cls.X`: the literal the class that holds the check gives X in its body,
+    when none of its methods assigns `self.X` (a key read from the config entry in
+    __init__ is not in the code)."""
+    if cls is None:
+        return None
+    found = [
+        st.value for st in cls.body
+        if isinstance(st, ast.Assign | ast.AnnAssign) and st.value is not None
+        and any(isinstance(t, ast.Name) and t.id == name
+                for t in (st.targets if isinstance(st, ast.Assign) else [st.target]))
+    ]  # fmt: skip
+    for n in ast.walk(cls):
+        if isinstance(n, ast.Assign | ast.AnnAssign | ast.AugAssign):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            if any(isinstance(t, ast.Attribute) and t.attr == name
+                   and _dotted(t.value) in ("self", "cls") for t in targets):  # fmt: skip
+                return None
+    return _literal(found[0], rel, res) if len(found) == 1 else None
+
+
+def _literal(
+    node: ast.expr | None, rel: str, res: Resolver, depth: int = 0, cls: ast.ClassDef | None = None
+) -> str | None:
+    """The text an expression always is, when the code spells it out: a string or bytes
+    literal, a module or class constant holding one, `"…".encode()` or `b"…".decode()`.
+    None for anything read while the app runs (the config entry, options, secrets, the
+    environment)."""
+    if node is None or depth > 3:
+        return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, bytes):
+        return node.value.decode("latin-1")
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ("encode", "decode")
+    ):
+        return _literal(node.func.value, rel, res, depth + 1, cls)
+    if isinstance(node, ast.Call) and _dotted(node.func) in ("bytes", "str") and node.args:
+        return _literal(node.args[0], rel, res, depth + 1, cls)
+    if isinstance(node, ast.Attribute) and _dotted(node.value) in ("self", "cls"):
+        return _class_literal(cls, rel, node.attr, res)
+    return res.value(rel, node)
+
+
+def _secret(text: str | None) -> bool:
+    return (
+        bool(text)
+        and len(text) >= _MIN_KEY
+        and not any(c.isspace() for c in text)
+        and not _NOT_KEY.match(text)
+    )  # type: ignore[arg-type]
+
+
+def _check_in_code(node: ast.AST, rel: str, res: Resolver, cls: ast.ClassDef | None = None) -> bool:
+    """A key check whose expected value is written in the code: compare_digest(x, "…"),
+    `request.headers[...] == "…"`, hmac.new(b"…", …), jwt.decode(token, "…", …)."""
+    if isinstance(node, ast.Call):
+        fn = node.func
+        attr = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+        base = getattr(fn.value, "id", "") if isinstance(fn, ast.Attribute) else ""
+        if attr == "compare_digest":
+            return any(_secret(_literal(a, rel, res, 0, cls)) for a in node.args[:2])
+        if base == "hmac" and attr in ("new", "digest"):
+            key = node.args[0] if node.args else next(
+                (k.value for k in node.keywords if k.arg == "key"), None)  # fmt: skip
+            return _secret(_literal(key, rel, res, 0, cls))
+        if base == "jwt" and attr == "decode":
+            key = node.args[1] if len(node.args) > 1 else next(
+                (k.value for k in node.keywords if k.arg == "key"), None)  # fmt: skip
+            return _secret(_literal(key, rel, res, 0, cls))
+        return False
+    if isinstance(node, ast.Compare) and all(isinstance(o, ast.Eq | ast.NotEq) for o in node.ops):
+        sides = [node.left, *node.comparators]
+        if not any(_key_field(n, rel, res) for side in sides for n in ast.walk(side)):
+            return False
+        return any(_secret(_literal(side, rel, res, 0, cls)) for side in sides)
+    return False
+
+
+def _owner(fn: ast.AST, up: dict[ast.AST, ast.AST]) -> ast.ClassDef | None:
+    """The class a method is defined in, if any."""
+    parent = up.get(fn)
+    return parent if isinstance(parent, ast.ClassDef) else None
+
+
+def _from_hmac(node: ast.expr) -> bool:
+    """`hmac.new(…)`, or `.hexdigest()` / `.digest()` of one."""
+    while (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ("hexdigest", "digest")
+    ):
+        node = node.func.value
+    return isinstance(node, ast.Call) and _dotted(node.func) in ("hmac.new", "hmac.digest")
+
+
+def _mac_names(fn: ast.AST) -> set[str]:
+    return {t.id for n in ast.walk(fn) if isinstance(n, ast.Assign) and _from_hmac(n.value)
+            for t in n.targets if isinstance(t, ast.Name)}  # fmt: skip
+
+
+def _compares_mac(check: ast.AST, macs: set[str]) -> bool:
+    if not (isinstance(check, ast.Call) and _dotted(check.func).endswith("compare_digest")):
+        return False
+    return any((isinstance(a, ast.Name) and a.id in macs) or _from_hmac(a)
+               for a in check.args[:2])  # fmt: skip
+
+
+def webhook_key_in_code(f: Finding, res: Resolver) -> bool:
+    """(0.15.1, his rule 2026-11-29) Whether every check that always runs compares against
+    a key written in the code, in the handler or in a helper it calls (one level). Then
+    the key is as public as the code: a leaked credential."""
+    if f.rule_id != WEBHOOK_RULE or not f.file or not f.line:
+        return False
+    tree = res.tree(f.file)
+    if tree is None or (call := _register_call(f, tree)) is None:
+        return False
+    if (fn := _handler(call, tree)) is None:
+        return False
+    up = parents(tree)
+    always = [n for n in ast.walk(fn) if _is_key_check(n, f.file, res) and not _guards(n, fn, up)]
+    # compare_digest(mac, sent) where mac comes from hmac.new(key, …): the hmac call is
+    # where the key is, so that comparison says nothing about it
+    macs = _mac_names(fn)
+    always = [c for c in always if not _compares_mac(c, macs)]
+    if not always:
+        return False
+    owner = _owner(fn, up)
+    for c in always:
+        if _check_in_code(c, f.file, res, owner):
+            continue
+        if isinstance(c, ast.Call) and (h := _helper(c, f.file, res)) is not None:
+            where, helper = h
+            htree = res.tree(where)
+            hcls = _owner(helper, parents(htree)) if htree is not None else None
+            checks = [n for n in ast.walk(helper) if _direct_key_check(n, where, res)]
+            if checks and all(_check_in_code(n, where, res, hcls) for n in checks):
+                continue
+        return False
+    return True
+
+
 def _only_set(test: ast.expr) -> bool:
     """`if key:`, `if data["key"]:`, `if cfg.get("key"):`, `if self.key:`: is a key set."""
     if isinstance(test, ast.Name | ast.Attribute | ast.Subscript):
@@ -1313,11 +1463,27 @@ def _only_set(test: ast.expr) -> bool:
             and test.func.attr == "get")  # fmt: skip
 
 
-def keyed_webhook(f: Finding, how: str | None, fixed: str | None = None) -> Finding:
+def keyed_webhook(
+    f: Finding, how: str | None, fixed: str | None = None, key_in_code: bool = False
+) -> Finding:
     """`how` from webhook_key(): "always" becomes ha-webhook-keyed (a key protects it even
-    when its address is in the code); otherwise an address spelled out in the code
-    (`fixed`) becomes ha-webhook-fixed-id; a key checked only when one is set, or on some
-    requests, is said in the message."""
+    when its address is in the code), unless that key is written in the code
+    (`key_in_code`, webhook_key_in_code): then it's ha-webhook-fixed-id, a leaked
+    credential. Otherwise an address spelled out in the code (`fixed`) becomes
+    ha-webhook-fixed-id; a key checked only when one is set, or on some requests, is said
+    in the message."""
+    if how == "always" and key_in_code:
+        return dataclasses.replace(
+            f,
+            rule_id=FIXED_RULE,
+            title="Webhook key is in its code",
+            severity=Severity.MEDIUM,
+            message=(
+                "Has a webhook that can be reached from the internet. It checks a key, but "
+                "the key is written in its code, so anyone who reads the code has it, like a "
+                "leaked password."
+            ),
+        )
     if how == "always":
         return dataclasses.replace(
             f,

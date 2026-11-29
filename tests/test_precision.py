@@ -976,3 +976,126 @@ def test_a_key_checked_in_a_helper_and_a_key_checked_only_when_set(tmp_path):
     assert _hits(result, "ha-webhook-remote") == [8, 9]
     msgs = {f.line: f.message for f in result.findings if f.rule_id == "ha-webhook-remote"}
     assert "only checks a key if you set one" in msgs[9]
+
+
+# --- (0.15.1, his rule 2026-11-29) a webhook key written in the code is a leaked one ------
+
+KEY_IN_CODE = {
+    "const.py": 'SHARED_SECRET = "c0ffee-acme-9f2b7e"\n',
+    "__init__.py": """\
+        import hmac
+        import os
+
+        import jwt
+        from homeassistant.components import webhook
+
+        from .const import SHARED_SECRET
+
+        TOKEN = "acme-hook-token-41d9"
+
+
+        async def setup(hass, entry):
+            webhook.async_register(hass, "acme_power", "a", entry.data["a"], digest_hook)
+            webhook.async_register(hass, "acme_power", "b", entry.data["b"], equal_hook)
+            webhook.async_register(hass, "acme_power", "c", entry.data["c"], hmac_hook)
+            webhook.async_register(hass, "acme_power", "d", entry.data["d"], const_hook)
+            webhook.async_register(hass, "acme_power", "e", entry.data["e"], Push().handle)
+            webhook.async_register(hass, "acme_power", "f", entry.data["f"], jwt_hook)
+            webhook.async_register(hass, "acme_power", "g", entry.data["g"], helper_hook)
+            webhook.async_register(hass, "acme_power", "h", entry.data["h"], entry_hook)
+            webhook.async_register(hass, "acme_power", "i", entry.data["i"], options_hook)
+            webhook.async_register(hass, "acme_power", "j", entry.data["j"], env_hook)
+            webhook.async_register(hass, "acme_power", "k", entry.data["k"], Kept(entry).keep)
+
+
+        async def digest_hook(hass, webhook_id, request):
+            if not hmac.compare_digest(request.headers.get("X-Token", ""), "s3cr3t-in-code-77"):
+                return None
+
+
+        async def equal_hook(hass, webhook_id, request):
+            if request.headers["X-Api-Key"] != TOKEN:
+                return None
+
+
+        async def hmac_hook(hass, webhook_id, request):
+            body = await request.read()
+            mac = hmac.new(b"acme-hmac-key-0042", body, "sha256").hexdigest()
+            if not hmac.compare_digest(mac, request.headers.get("X-Signature", "")):
+                return None
+
+
+        async def const_hook(hass, webhook_id, request):
+            if not hmac.compare_digest(request.query.get("token", ""), SHARED_SECRET):
+                return None
+
+
+        class Push:
+            SECRET = "class-level-key-55aa"
+
+            async def handle(self, hass, webhook_id, request):
+                if not hmac.compare_digest(request.headers.get("X-Token", ""), self.SECRET):
+                    return None
+
+
+        async def jwt_hook(hass, webhook_id, request):
+            claims = jwt.decode(request.headers["Authorization"], "jwt-secret-in-code", ["HS256"])
+            return claims
+
+
+        def check(sent):
+            return hmac.compare_digest(sent, "helper-secret-9911")
+
+
+        async def helper_hook(hass, webhook_id, request):
+            if not check(request.headers.get("X-Token", "")):
+                return None
+
+
+        async def entry_hook(hass, webhook_id, request):
+            key = hass.config_entries.async_entries("acme_power")[0].data["key"]
+            if not hmac.compare_digest(request.headers.get("X-Token", ""), key):
+                return None
+
+
+        async def options_hook(hass, webhook_id, request):
+            if not hmac.compare_digest(request.query.get("token", ""), hass.data["o"].get("key")):
+                return None
+
+
+        async def env_hook(hass, webhook_id, request):
+            if not hmac.compare_digest(request.query.get("token", ""), os.environ["ACME_KEY"]):
+                return None
+
+
+        class Kept:
+            SECRET = "a-default-that-is-replaced"
+
+            def __init__(self, entry):
+                self.SECRET = entry.data["key"]
+
+            async def keep(self, hass, webhook_id, request):
+                if not hmac.compare_digest(request.headers.get("X-Token", ""), self.SECRET):
+                    return None
+        """,
+}
+
+
+@needs_semgrep
+def test_a_webhook_key_written_in_the_code_is_a_leaked_credential(tmp_path):
+    result, _ = _run(tmp_path, KEY_IN_CODE)
+    fixed = [f for f in result.findings if f.rule_id == "ha-webhook-fixed-id"]
+    # digest, ==, hmac.new, a module constant, a class constant, jwt, a helper
+    assert sorted(f.line for f in fixed) == [13, 14, 15, 16, 17, 18, 19]
+    assert all(f.severity == Severity.MEDIUM for f in fixed)
+    assert all("the key is written in its code" in f.message for f in fixed)
+    # read from the config entry, options, the environment, or set in __init__: keyed
+    assert _hits(result, "ha-webhook-keyed") == [20, 21, 22, 23]
+
+
+def test_a_format_word_is_not_a_key():
+    assert not py_precision._secret("Bearer")
+    assert not py_precision._secret("sha256=")
+    assert not py_precision._secret("short")
+    assert not py_precision._secret("has a space in it")
+    assert py_precision._secret("c0ffee-acme-9f2b7e")
