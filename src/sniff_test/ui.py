@@ -86,6 +86,9 @@ _ICONS = {
     "minus": '<path d="M5 12h14"/>',
     "alert": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/>'
     '<path d="M12 9v4"/><path d="M12 17h.01"/>',
+    # (0.15.1) the verdict's marks: a note (Needs training), a caution (Needs a leash, Grrrrr)
+    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    "caution": '<circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
     "clock": '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     "grid": '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/>'
     '<rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
@@ -207,6 +210,7 @@ main { display:flex; flex-direction:column; gap:var(--s6); }
 .sub { color:var(--muted); margin-bottom:var(--s2); }
 .head { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s4); align-items:center; }
 .head h1 { display:flex; align-items:center; gap:var(--s2); }
+.head .ext { margin-left:auto; display:flex; flex-wrap:wrap; gap:var(--s2) var(--s4); }
 .head img.logo { display:block; flex:none; }
 .summary { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s6); }
 .summary b { font-variant-numeric:tabular-nums; }
@@ -305,8 +309,42 @@ a.button:hover { filter:brightness(1.08); }
   text-transform:uppercase; color:var(--muted); }
 .rdial .w { display:block; font-weight:600; font-size:var(--t-lg); line-height:1.25; }
 @media (max-width:480px) { .rd { grid-template-columns:minmax(0,1fr); } }
-.dhead.rdhead { grid-template-columns:minmax(0,1fr); }
-.rdhead .rd { margin-top:var(--s3); }
+.dhead.rdhead { grid-template-columns:minmax(0,1fr); padding:0; gap:0; }
+.rdhead .rd { margin:0; padding:0 var(--s6) var(--s4); }
+/* (0.15.1) the summary card: name and chips, verdict, Sniff again top right */
+.dtop { display:flex; flex-wrap:wrap; align-items:flex-start; gap:var(--s3) var(--s4);
+  padding:var(--s6) var(--s6) 0; }
+.dname { flex:1 1 16em; min-width:0; display:flex; flex-direction:column; gap:var(--s1); }
+.dtitle { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s1) var(--s2); }
+.dtitle h1 { margin-right:var(--s1); overflow-wrap:anywhere; }
+.nchip { font-size:var(--t-xs); line-height:16px; color:var(--muted); padding:2px var(--s2);
+  border:1px solid var(--line); border-radius:999px; white-space:nowrap; }
+.mono { font-family:var(--mono); }
+.rdhead .verdict { display:flex; align-items:center; gap:var(--s2); font-size:var(--t-md); }
+.rdhead .verdict svg { flex:none; }
+.dacts { display:flex; flex-wrap:wrap; gap:var(--s2); flex:none; }
+.dacts form { margin:0; }
+.dacts button, .dacts a.button { display:inline-flex; align-items:center; gap:var(--s2);
+  min-height:40px; padding:0 var(--s4); }
+.rdhead .facts { font-size:var(--t-sm); color:var(--muted); gap:var(--s1) var(--s4);
+  margin:0; padding:var(--s3) var(--s6) var(--s4); }
+.dfoot { border-top:1px solid var(--line); padding:var(--s3) var(--s6);
+  font-size:var(--t-xs); color:var(--muted); display:flex; flex-direction:column;
+  gap:var(--s2); }
+.dfrow { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center;
+  gap:var(--s2) var(--s6); }
+.dfrow > span:first-child { min-width:0; overflow-wrap:anywhere; }
+.dlinks { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s4); align-items:center; }
+.dlinks form { margin:0; }
+.dlinks button.link { font-size:inherit; }
+.dnotes > * { margin:0; }
+.dnotes { display:flex; flex-direction:column; gap:var(--s1); }
+@media (max-width:480px) {
+  .dtop { padding:var(--s4) var(--s4) 0; }
+  .rdhead .facts { padding:var(--s3) var(--s4) var(--s4); }
+  .rdhead .rd { padding:0 var(--s4) var(--s4); }
+  .dfoot { padding:var(--s3) var(--s4); }
+}
 /* the list's compact form: two short lines, a small ring and "Threat · None found" */
 .rdc { display:grid; gap:var(--s1); margin-top:var(--s2); }
 .rdi { display:flex; align-items:center; gap:var(--s2); font-size:var(--t-sm); min-width:0; }
@@ -3709,6 +3747,42 @@ ReviewFn = Callable[[dict[str, Any], list[dict[str, Any]]], str]
 _REPO_LINK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}")
 
 
+# (0.15.1, his ask 2026-11-29) Barkley's own website and repository, from the list's
+# header; the repository moves to the ha-barkley organization with 0.15.1
+WEBSITE = "https://ha-barkley.github.io/"
+REPOSITORY = "https://github.com/ha-barkley/ha-barkley"
+
+
+def project_links() -> str:
+    """The header's Website and GitHub links, at its right end. They open a new tab: the
+    panel runs inside Home Assistant's frame."""
+    ext = 'target="_blank" rel="noopener noreferrer"'
+    return (
+        f'<span class="ext"><a class="small" href="{WEBSITE}" {ext}>{icon("link")} Website</a>'
+        f'<a class="small" href="{REPOSITORY}" {ext}>{icon("github")} GitHub</a></span>'
+    )
+
+
+def name_chips(report: dict[str, Any]) -> str:
+    """(0.15.1, his ask 2026-11-29) The kind and the version, small chips beside the name."""
+    t = report.get("target") or {}
+    out = []
+    if kind := KIND.get(str(t.get("kind")), str(t.get("kind") or "")):
+        out.append(f'<span class="nchip">{e(kind)}</span>')
+    if t.get("ref"):
+        out.append(f'<span class="nchip mono">{e(t["ref"], 60)}</span>')
+    return "".join(out)
+
+
+# (0.15.1, his ask 2026-11-29) a mark before the verdict line, one per level, in its color
+_VERDICT_MARK = {"good_boy": "check", "needs_training": "info", "needs_leash": "caution",
+                 "grrrrr": "caution", "bork": "alert"}  # fmt: skip
+
+
+def verdict_mark(rd: dict[str, Any]) -> str:
+    return icon(_VERDICT_MARK.get(readings.verdict(rd)["key"], "check"), 16)
+
+
 def facts_line(report: dict[str, Any]) -> str:
     """(0.15, his ask) The facts under the title at body size: what kind of app, the
     version, the repository (a link to GitHub, with its mark), stars and downloads. Stars
@@ -3718,16 +3792,14 @@ def facts_line(report: dict[str, Any]) -> str:
     nothing is said (his call 2026-11-20). Scans from before 0.14.0 have neither."""
     t = report.get("target") or {}
     parts = []
-    kind = KIND.get(str(t.get("kind")), str(t.get("kind") or ""))
-    if kind:
-        parts.append(f"<span>{e(kind)}</span>")
+    # (0.15.1, his ask 2026-11-29) the kind and version are chips beside the name now
+    # (name_chips); the release date stays here
     prov = report.get("provenance") if isinstance(report.get("provenance"), dict) else {}
     if t.get("ref"):
         mine = next((x for x in prov.get("releases") or []
                      if isinstance(x, dict) and x.get("installed")), {})  # fmt: skip
-        out = _day(mine.get("published_at"))
-        parts.append(f"<span>{icon('tag')} {e(t['ref'], 60)}"
-                     + (f", released {out}" if out else "") + "</span>")  # fmt: skip
+        if out := _day(mine.get("published_at")):
+            parts.append(f"<span>Released {out}</span>")
     repo = str(t.get("repo") or "")
     if _REPO_LINK.fullmatch(repo):
         parts.append(f'<a href="https://github.com/{e(repo)}" target="_blank" '
@@ -4452,7 +4524,9 @@ def render_app(
     ai_form: str = "",
     refresh: int = 0,
     deep: DeepFn | None = None,
-    again: str = "",
+    sniff: str = "",
+    foot_links: str = "",
+    foot_notes: str = "",
     refresh_url: str = "",
     trust: TrustFn | None = None,
     review: ReviewFn | None = None,
@@ -4461,8 +4535,9 @@ def render_app(
 ) -> bytes:
     """One app's detail page. `report` is the shown report (shown.view). `trust(finding)`
     lists the addresses an item is about; `review(finding, places)` is the row under each
-    item (Report a false positive). `update`, `ai_form` and `again` (the "sniff this
-    version again" / "other versions" text actions in the head) are server-built HTML.
+    item (Report a false positive). `update`, `ai_form`, `sniff` (the card's Sniff again
+    button), `foot_links` (Other versions, Check advisories again) and `foot_notes` (the
+    advisory re-check notes) are server-built HTML.
     `full` (?all=1): a phone shows everything, as a wider screen always does; otherwise a
     phone shows the short view (phone_hidden)."""
     t = report.get("target", {})
@@ -4470,24 +4545,41 @@ def render_app(
     rd = report.get("readings") or readings.compute(report).to_dict()
     b = readings_band(rd)
     ha = (
-        f", with dependencies worked out for Home Assistant {e(report['ha_version'])}"
+        f" · dependencies for Home Assistant {e(report['ha_version'])}"
         if report.get("ha_version")
         else ""
     )
     commit = (t.get("commit_sha") or "")[:12]
     ai = ai or {}
     vline = verdict_line(rd)
+    # (0.15.1, his ask 2026-11-29) the card: the name with its kind and version as chips
+    # and the verdict with its mark; Sniff again top right (0.16 adds Download report
+    # beside it in .dacts); one quiet row of facts; the dials; and a footer strip with
+    # how it was checked on the left and Other versions / Check advisories again on the
+    # right, the cache and test-script notes under them
+    source = e(_SOURCE.get(str(t.get("install_source")), t.get("install_source")))
+    checked = (
+        f"Checked with Barkley {e(report.get('tool', {}).get('version'))} · {source}"
+        + (f' · commit <span class="mono">{e(commit)}</span>' if commit else "")
+        + f"{ha} · scan @{sid}"
+    )
+    notes = f"{foot_notes}{cache_text(report)}{test_scripts_html(report)}"
     head = (
         f'<p class="crumb"><a href="{base}/">{icon("back")} All apps</a></p>'
         f'<section class="box dhead rdhead">'
-        f'<div style="min-width:0"><h1>{e(title, 80)}</h1>'
-        f'<div class="verdict" style="color:var(--{b})">{e(vline)}</div>'
+        f'<div class="dtop"><div class="dname"><div class="dtitle"><h1>{e(title, 80)}</h1>'
+        f"{name_chips(report)}</div>"
+        f'<div class="verdict" style="color:var(--{b})">{verdict_mark(rd)}'
+        f"<span>{e(vline.split(' ', 1)[-1])}</span></div></div>"  # the mark, not the emoji
+        + (f'<div class="dacts">{sniff}</div>' if sniff else "")
+        + "</div>"
         f"{facts_line(report)}"
-        f'<div class="muted small">Checked with Barkley {e(report.get("tool", {}).get("version"))}. It read '
-        f"{e(_SOURCE.get(str(t.get('install_source')), t.get('install_source')))}"
-        f"{' (commit ' + e(commit) + ')' if commit else ''}{ha}. Scan @{sid}.</div>"
-        f"{cache_text(report)}{test_scripts_html(report)}{again}"
-        f"{readings_dials(rd)}</div></section>"
+        f"{readings_dials(rd)}"
+        f'<div class="dfoot"><div class="dfrow"><span>{checked}</span>'
+        + (f'<span class="dlinks">{foot_links}</span>' if foot_links else "")
+        + "</div>"
+        + (f'<div class="dnotes">{notes}</div>' if notes else "")
+        + "</div></section>"
     )
     parts = [f'<div class="stack">{head}{update}</div>' if update else head]
     # a found threat's one sentence goes right under "All apps"; the reasons for the

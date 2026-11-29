@@ -992,7 +992,8 @@ def render_index(
     out = [
         f'<div class="head"><h1>{ui.logo_img()}Barkley</h1>'
         f'<a class="small" href="{base}/?{here}">{ui.icon("refresh")} Refresh</a>'
-        f'<a class="small" href="{base}/settings">{ui.icon("wrench")} Settings</a></div>',
+        f'<a class="small" href="{base}/settings">{ui.icon("wrench")} Settings</a>'
+        f"{ui.project_links()}</div>",
         status,
         _cpu_banner(cpu_gap),
         _memory_banner(mem) if mem else "",
@@ -1977,8 +1978,11 @@ def render_scan(
         rows,
         name=row.item.name if row else None,
         update=strip + listings.note_html(listing) + _update_box(base, row, token),
-        again=_again_box(base, report, token, sid)
-        + _advisory_line(base, sid, report, store, token, rechecking),
+        # (0.15.1, his ask 2026-11-29) the card: "Sniff again" top right; the footer has
+        # Other versions and Check advisories again, and the advisory notes
+        sniff=_sniff_again(base, report, token),
+        foot_links=_foot_links(base, sid, report, store, token, rechecking),
+        foot_notes=_advisory_notes(base, sid, report, store, rechecking),
         trust=address_block,
         review=report_block(report) if "shown" in report else None,
         ai=have,
@@ -2020,20 +2024,29 @@ def _scan_url(base: str, sid: int, open_item: str = "", fresh: bool = False) -> 
     return e(url + (f"#ai-{open_item}" if open_item else ""))
 
 
-def _again_box(base: str, report: dict[str, Any], token: str, sid: int = 0) -> str:
-    """Sniff this exact version again (a fresh scan, never the stored one), or pick another."""
+def _sniffable(report: dict[str, Any]) -> tuple[str, str] | None:
+    """(repo, ref) of a scan that can be sniffed again or have its versions listed."""
     t = report.get("target", {})
     repo, ref = t.get("repo"), t.get("ref")
     if not (repo and _REPO.match(str(repo)) and (not ref or _REF.match(str(ref)))):
+        return None
+    return str(repo), str(ref or "")
+
+
+def _sniff_again(base: str, report: dict[str, Any], token: str) -> str:
+    """The card's "Sniff again" button: this exact version, a fresh scan (never the stored
+    one)."""
+    got = _sniffable(report)
+    if got is None:
         return ""
+    repo, ref = got
     return (
-        f'<div class="again small"><form method=post action="{base}/scan">'
+        f'<form method=post action="{base}/scan">'
         f'<input type=hidden name=token value="{token}">'
         f'<input type=hidden name=repo value="{e(repo)}">'
-        f'<input type=hidden name=ref value="{e(ref or "")}">'
-        '<button class="link" title="Runs a fresh scan instead of reusing this one">'
-        "Sniff this version again</button></form>"
-        f'<span class="muted">·</span> {_versions_link(base, repo)}</div>'
+        f'<input type=hidden name=ref value="{e(ref)}">'
+        '<button title="Sniffs this exact version again instead of reusing this scan">'
+        f"{ui.icon('refresh', 16)} Sniff again</button></form>"
     )
 
 
@@ -2047,12 +2060,12 @@ def _utc(iso: str) -> str:
 CURRENT_RULES = __version__
 
 
-def _advisory_line(
-    base: str, sid: int, report: dict[str, Any], store: Store, token: str, busy: bool = False
+def _advisory_notes(
+    base: str, sid: int, report: dict[str, Any], store: Store, busy: bool = False
 ) -> str:
     """When this scan's package advisories were last asked about, from the store: the
-    entry it was re-checked from, the outcome of its own latest re-check, and the text
-    action that asks again. Nothing for a scan that saved no package list."""
+    entry it was re-checked from and the outcome of its own latest re-check, for the
+    card's footer. Nothing for a scan that saved no package list."""
     bits = []
     rc = report.get("recheck")
     if isinstance(rc, dict) and str(rc.get("of", "")).isdigit():
@@ -2076,6 +2089,24 @@ def _advisory_line(
         elif result.startswith("failed"):
             bits.append(f"Barkley couldn't check the advisories again on {when}, so the ones "
                         f"shown are older ({e(result, 200)}).")  # fmt: skip
+    if busy:
+        bits.append(
+            '<span class="dot"></span>Checking its packages against the OSV advisory '
+            "database again…"
+        )
+    return "".join(f"<p>{b}</p>" for b in bits)
+
+
+def _foot_links(
+    base: str, sid: int, report: dict[str, Any], store: Store, token: str, busy: bool = False
+) -> str:
+    """The card footer's actions: Other versions, and Check advisories again when this
+    scan can be re-checked (the rules are current, its package list was saved and no
+    re-check has replaced it)."""
+    out = []
+    if (got := _sniffable(report)) is not None:
+        out.append(_versions_link(base, got[0]))
+    last = store.rechecks().get(sid)
     row = store.get(sid)
     can = (
         row is not None
@@ -2086,25 +2117,15 @@ def _advisory_line(
         and sid in store.has_inputs()
         and not (last and last[1].startswith("changed:"))
     )
-    if busy:
-        bits.append(
-            '<span class="dot"></span>Checking its packages against the OSV advisory '
-            "database again…"
-        )
-    elif can:
-        bits.append(
+    if can and not busy:
+        out.append(
             f'<form method=post action="{base}/recheck">'
             f'<input type=hidden name=token value="{token}">'
             f'<input type=hidden name=scan value="{sid}">'
             '<button class="link" title="Asks OSV again about the packages this scan found. '
             'The code is not fetched or scanned again.">Check advisories again</button></form>'
         )
-    # `.again` is a flex row: each sentence is one item, so links stay inside their text
-    return (
-        '<div class="again small muted">' + "".join(f"<span>{b}</span>" for b in bits) + "</div>"
-        if bits
-        else ""
-    )
+    return "".join(out)
 
 
 def _search_box(base: str, q: str = "", kind: str = "", primary: bool = False) -> str:
