@@ -8,6 +8,9 @@ changed hands.
 Barkley was built with AI assistance, under human direction and review. The optional AI
 features are only as good as the model you pick.
 
+The full docs, page by page, are on the website:
+[ha-barkley.github.io/docs](https://ha-barkley.github.io/docs/).
+
 ## The sniff report
 
 Since 0.15 the panel shows no 0–100 score. Each app has a sniff report with two readings:
