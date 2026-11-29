@@ -45,7 +45,21 @@ rules:
       - pattern-either:
           - pattern: exec($X, ...)
           - pattern: eval($X, ...)
-          - pattern: compile($X, $FN, "exec", ...)
+          # (0.15.1, from a report) compile only counts when the code it makes is kept
+          # or handed on. A bare compile() in a loop over its own files is a syntax
+          # check: the result is thrown away. Running it takes exec/eval, matched above.
+          - patterns:
+              - pattern: compile($X, $FN, "exec", ...)
+              - pattern-either:
+                  - pattern-inside: $V = compile(...)
+                  - pattern-inside: $V += compile(...)
+                  - pattern-inside: return compile(...)
+                  - pattern-inside: yield compile(...)
+                  - pattern-inside: $F(..., compile(...), ...)
+                  - pattern-inside: $F(..., $K=compile(...), ...)
+                  - pattern-inside: "[..., compile(...), ...]"
+                  - pattern-inside: "{..., $K: compile(...), ...}"
+                  - pattern-inside: "lambda $A: compile(...)"
           - pattern: builtins.exec($X, ...)
           - pattern: builtins.eval($X, ...)
       - pattern-not: exec("...", ...)
@@ -70,6 +84,11 @@ rules:
           # Importing from its own package is normal.
           - pattern-not: importlib.import_module(f"{__package__}...")
           - pattern-not: importlib.import_module(f"{__name__}...")
+          # (0.15.1) and so is the package itself, by its own name
+          - pattern-not: importlib.import_module(__package__)
+          - pattern-not: importlib.import_module(__name__)
+          - pattern-not: __import__(__package__, ...)
+          - pattern-not: __import__(__name__, ...)
           # HA's own platform loading idiom: import_module(f".{platform}", __name__)
       # (0.15, issue #14) Loading one of its own files by a fixed name, next to this
       # file (a fallback for running a module on its own), is not a computed import.
