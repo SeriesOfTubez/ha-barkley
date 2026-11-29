@@ -272,9 +272,11 @@ def compute(
                        "Assistant. " + ("It checks" if n == 1 else "They check")
                        + " a signed link or token instead.")  # fmt: skip
     if own:
-        reasons.append(_plural(len(own), "page opens", "pages open") + " without logging "
-                       "in to Home Assistant. Barkley can't see whether anything checks "
-                       "who's asking.")  # fmt: skip
+        n = len(own)
+        reasons.append(_plural(n, "page opens", "pages open") + " without logging in to Home "
+                       "Assistant, and Barkley found no other check in front of "
+                       + ("it" if n == 1 else "them") + ", such as a signed link or "
+                       "token.")  # fmt: skip
     if any(f.get("rule_id") == AUTH_INTERNALS for f in findings):
         pts += TOKEN_NON_ADMIN * lifetime_factor(None)
         reasons.append("It works with Home Assistant login tokens. A token handed to another "
