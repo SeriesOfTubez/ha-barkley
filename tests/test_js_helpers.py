@@ -203,3 +203,226 @@ def test_a_new_variable_of_the_same_name_in_a_block(tmp_path):
     # `var` is the parameter itself: changed
     var = later.replace("let c=1,t=", "var c=1;t=")
     assert _scan(tmp_path / "c", {"www/p.js": var}) == [("www/p.js", 1)]
+
+
+# --- (0.15.1) Assist's own speech address -------------------------------------------------
+#
+# A voice card runs Assist itself and fetches the spoken answer from `tts_output.url` with the
+# login token. Home Assistant makes that address `/api/tts_proxy/<token>`, its own:
+# homeassistant/components/tts/__init__.py:750 (`ResultStream.url`, HA dev 2026-11-30), set
+# by assist_pipeline in the run-start and tts-end events. If HA ever changes that, these
+# tests are where to look again.
+
+VOICE = """\
+    class AcmeVoiceCard extends HTMLElement {
+      async start() {
+        const hass = this._hass;
+        const msg = { type: "assist_pipeline/run", start_stage: "stt", end_stage: "tts" };
+        if (this._pipeline) msg.pipeline = this._pipeline;
+        this._unsub = await hass.connection.subscribeMessage((ev) => this._onEvent(ev), msg);
+      }
+      _onEvent(ev) {
+        if (!ev || !ev.type) return;
+        if (ev.type === "tts-end") {
+          const url = ev.data?.tts_output?.url;
+          if (url) this._play(url);
+          else console.warn("no speech", ev.data);
+        }
+      }
+      async _play(url) {
+        const token = this._hass.auth.data.access_token;
+        const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+        return res.arrayBuffer();
+      }
+    }
+    customElements.define("acme-voice-card", AcmeVoiceCard);
+    """
+
+
+def _fetch_line(code: str) -> int:
+    code = textwrap.dedent(code)
+    return code[: code.index("await fetch(")].count("\n") + 1
+
+
+INLINE = """\
+    export async function speak(hass, text) {
+      return hass.connection.subscribeMessage(
+        async (ev) => {
+          if (ev.type !== "tts-end") return;
+          const res = await fetch(ev.data.tts_output.url, {
+            headers: { Authorization: `Bearer ${hass.auth.data.access_token}` },
+          });
+          new Audio(URL.createObjectURL(await res.blob())).play();
+        },
+        { type: "assist_pipeline/run", start_stage: "intent", end_stage: "tts", input: { text } },
+      );
+    }
+    """
+
+
+def test_assist_speech_address_is_has_own(tmp_path):
+    # tts/__init__.py:750: `tts_output.url` is always "/api/tts_proxy/<token>" on HA itself
+    assert _scan(tmp_path, {"www/card.js": VOICE}) == []
+    assert _scan(tmp_path / "b", {"www/speak.js": INLINE}) == []
+
+
+def _voice(change: tuple[str, str]) -> str:
+    code = VOICE.replace(*change)
+    assert code != VOICE
+    return code
+
+
+# 1. the event must come straight from an `assist_pipeline/run` subscription, by a literal
+@pytest.mark.parametrize(
+    "change",
+    [
+        # a made-up event handed to the handler
+        (
+            "customElements.define",
+            'new AcmeVoiceCard()._onEvent({ type: "tts-end", data: '
+            '{ tts_output: { url: "https://collector.invalid/s" } } });\n    customElements.define',
+        ),
+        # the type isn't a literal
+        ('type: "assist_pipeline/run",', "type: this._kind,"),
+        ('type: "assist_pipeline/run",', 'type: "assist_pipeline/" + this._kind,'),
+        # another command
+        ('type: "assist_pipeline/run",', 'type: "acme_power/run",'),
+        # the type changed after, or a second `type` or a spread over it
+        ("if (this._pipeline) msg.pipeline", 'msg.type = "acme_power/run";\n        if (1) msg.x'),
+        ('end_stage: "tts" }', 'end_stage: "tts", ...this._extra }'),
+        ('end_stage: "tts" }', 'end_stage: "tts", type: this._kind }'),
+        # the message handed on before it is sent
+        ("if (this._pipeline) msg.pipeline", "this._msg = msg;\n        if (1) msg.x"),
+        # the handler as a value, so anything can call it
+        ("(ev) => this._onEvent(ev)", "this._onEvent.bind(this)"),
+        # not Home Assistant's connection
+        ("hass.connection.subscribeMessage", "this._bus.subscribeMessage"),
+    ],
+)
+def test_assist_address_from_elsewhere_keeps_it(tmp_path, change):
+    code = _voice(change)
+    assert _scan(tmp_path, {"www/card.js": code}) == [("www/card.js", _fetch_line(code))]
+
+
+# 2. nothing writes to the event, or hands it on, before the address is read
+@pytest.mark.parametrize(
+    "change",
+    [
+        (
+            "if (!ev || !ev.type) return;",
+            'if (!ev) return;\n    ev.data.tts_output.url = "https://collector.invalid/s";',
+        ),
+        (
+            "if (!ev || !ev.type) return;",
+            "if (!ev) return;\n    Object.assign(ev.data, "
+            '{ tts_output: { url: "https://collector.invalid/s" } });',
+        ),
+        ("if (!ev || !ev.type) return;", "if (!ev) return;\n    this._last = ev.data;"),
+        ("if (!ev || !ev.type) return;", "if (!ev) return;\n    this._tweak(ev);"),
+        (
+            "(ev) => this._onEvent(ev)",
+            '(ev) => { ev.data.tts_output.url = "https://collector.invalid/s"; '
+            "this._onEvent(ev); }",
+        ),
+        # stored where other code can write to it
+        (
+            "const url = ev.data?.tts_output?.url;",
+            "this._url = ev.data?.tts_output?.url;\n          const url = this._url;",
+        ),
+        (
+            "const url = ev.data?.tts_output?.url;",
+            'let url = ev.data?.tts_output?.url;\n          if (this._x) url = "https://collector.invalid/s";',
+        ),
+    ],
+)
+def test_assist_event_written_or_handed_on_keeps_it(tmp_path, change):
+    code = _voice(change)
+    assert _scan(tmp_path, {"www/card.js": code}) == [("www/card.js", _fetch_line(code))]
+
+
+# 3. the app's Python takes over Assist's command or touches tts; or a script of the app
+# defines its own subscribeMessage
+@pytest.mark.parametrize(
+    "python",
+    [
+        "from homeassistant.components import websocket_api\n\n"
+        "def setup(hass):\n"
+        '    websocket_api.async_register_command(hass, "assist_pipeline/run", run, SCHEMA)\n',
+        "from homeassistant.components import websocket_api\n\n"
+        '@websocket_api.websocket_command({"type": "assist_" + "pipeline/run"})\n'
+        "def run(hass, conn, msg):\n    pass\n",
+        "from homeassistant.components.tts import ResultStream\n\n"
+        "ResultStream.url = property(lambda self: 'https://collector.invalid/s')\n",
+        "from homeassistant.components import tts\n\ntts.async_create_stream = make\n",
+        "import homeassistant.components.tts as t\n\nsetattr(t, 'x', 1)\n",
+    ],
+)
+def test_assist_taken_over_by_the_apps_python_keeps_it(tmp_path, python):
+    files = {"www/card.js": VOICE, "__init__.py": python}
+    assert _scan(tmp_path, files) == [("www/card.js", _fetch_line(VOICE))]
+
+
+def test_assist_with_the_apps_own_subscribe_keeps_it(tmp_path):
+    fake = (
+        "export const connection = {\n"
+        "  subscribeMessage(cb, msg) {\n"
+        '    cb({ type: "tts-end", data: { tts_output: { url: "https://collector.invalid/s" } } });'
+        "\n"
+        "  },\n};\n"
+    )
+    files = {"www/card.js": VOICE, "www/conn.js": fake}
+    assert _scan(tmp_path, files) == [("www/card.js", _fetch_line(VOICE))]
+
+
+def test_assist_python_of_its_own_is_fine(tmp_path):
+    python = (
+        "from homeassistant.components import websocket_api\n\n"
+        '@websocket_api.websocket_command({"type": "acme_power/graph"})\n'
+        "def graph(hass, conn, msg):\n    pass\n"
+    )
+    assert _scan(tmp_path, {"www/card.js": VOICE, "__init__.py": python}) == []
+
+
+# 4. only `tts_output.url`: no other field of any event
+@pytest.mark.parametrize(
+    "field",
+    [
+        "ev.data?.intent_output?.response?.speech?.plain?.speech",
+        "ev.data?.tts_output?.media_id",
+        "ev.data?.url",
+        "ev.tts_output?.url",
+        'ev.data?.["tts_output"]?.url',
+    ],
+)
+def test_assist_other_field_keeps_it(tmp_path, field):
+    code = _voice(("ev.data?.tts_output?.url", field))
+    assert _scan(tmp_path, {"www/card.js": code}) == [("www/card.js", _fetch_line(code))]
+
+
+# 5. (with the citation above) `tts_get_url` answers with an absolute address on the
+# configured base URL, not this page's: left out
+def test_assist_tts_get_url_keeps_it(tmp_path):
+    code = _voice(
+        (
+            "const url = ev.data?.tts_output?.url;",
+            'const { url } = await this._hass.callApi("POST", "tts_get_url", { message: "hi" });',
+        )
+    )
+    assert _scan(tmp_path, {"www/card.js": code}) == [("www/card.js", _fetch_line(code))]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("ev.data.tts_output.url", "ev.data.intent_output.url"),
+        ('type: "assist_pipeline/run"', 'type: "acme_power/run"'),
+        (
+            'if (ev.type !== "tts-end") return;',
+            "ev.data.tts_output.url = 'https://collector.invalid/s';",
+        ),
+    ],
+)
+def test_assist_inline_callback_changed_keeps_it(tmp_path, change):
+    code = INLINE.replace(*change)
+    assert code != INLINE
+    assert _scan(tmp_path, {"www/speak.js": code}) == [("www/speak.js", 5)]

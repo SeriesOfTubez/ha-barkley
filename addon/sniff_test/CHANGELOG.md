@@ -28,6 +28,14 @@ This release changes what a scan finds, so your apps are sniffed again after the
   counts as loading code whose name it works out.
 - A card that builds its address as `"".concat(location.origin, "/api/…")`, the way
   Babel writes `${location.origin}/api/…`, is now seen to stay on Home Assistant.
+- A voice card that runs Assist itself and plays the spoken answer from the address
+  Assist sends with it (`tts_output.url`) is no longer read as sending your login
+  elsewhere. Home Assistant always makes that address its own (`/api/tts_proxy/…`).
+  This holds only when the address comes straight from Assist, nothing in the card
+  changes it on the way, and nothing in the app takes over Assist or speech.
+- A regular expression with a quote in it, or a template string inside another, no
+  longer makes Barkley lose track of where a card's functions start and end. Before,
+  that could hide the code that keeps a login on Home Assistant.
 - A page without Home Assistant's login that only hands out the app's own files, such
   as its card or panel code, no longer counts toward Exposure. Barkley checks that it
   serves a fixed folder inside the app, refuses any name that would leave it, that
