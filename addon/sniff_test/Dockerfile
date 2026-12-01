@@ -29,7 +29,7 @@ FROM ghcr.io/home-assistant/base-debian:trixie@sha256:d996c8f8ef0096a1ac37567661
 ARG TARGETARCH
 ARG BUILD_ARCH
 
-ARG SEMGREP_VERSION=1.185.0
+ARG SEMGREP_VERSION=1.187.0
 # (0.15) Semgrep pins mcp==1.29.0 exactly (1.185.0 and 1.187.0 both), which has a high
 # CVE fixed in 1.30.0 (CVE-2026-115563, in the MCP SDK's OAuth client). Barkley only
 # runs `semgrep scan`, never its MCP server, but the image scan fails on it, so uv

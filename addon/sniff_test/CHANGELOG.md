@@ -20,6 +20,12 @@ This release changes what a scan finds, so your apps are sniffed again after the
   for one more release, under `deprecated`, and its `schema_version` is 2.
 - `sniff-test history` and `sniff-test diff` show the readings in place of the score.
 
+**Faster scans**
+
+- Semgrep, the code scanner Barkley uses, is updated from 1.185.0 to 1.187.0. On 44 apps
+  from the Marketplace, scans took about 7% less time. It also follows a login token
+  read from the browser's saved login through `JSON.parse`, which the old version missed.
+
 **Fewer false alarms**
 
 - A `compile()` whose result is thrown away, such as a check for syntax errors before a

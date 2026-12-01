@@ -259,8 +259,9 @@ def test_dependabot_waits_a_week():
 @requires_semgrep
 def test_the_semgrep_on_this_machine_is_the_one_the_image_ships():
     """The parse gaps and the noise set are verified per Semgrep version (1.185.0 on
-    2026-11-13). A different local Semgrep would test rules against another parser.
-    Note that `semgrep` runs the `pysemgrep` it finds on PATH: both must be the pin's."""
+    2026-11-13; 1.187.0 on 2026-11-30, every gap unchanged). A different local Semgrep
+    would test rules against another parser. Note that `semgrep` runs the `pysemgrep`
+    it finds on PATH: both must be the pin's."""
     pinned = _yaml(WORKFLOWS / "ci.yaml")["jobs"]["test"]["env"]["SEMGREP_VERSION"]
     out = subprocess.run(
         ["semgrep", "--version"], capture_output=True, text=True, check=False
