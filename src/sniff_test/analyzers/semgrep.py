@@ -67,6 +67,8 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 #   the spot (`t => function(){...}()`), neither of Semgrep's JavaScript parsers gets
 #   through and NO rule runs on the file ("Syntax error": HACS 2.0.5's 1.65 MB chunk
 #   1117, CodeMirror). `new (as)(a, -1)` constructs the same class and parses.
+#   (0.15.1) Without brackets too: `new as,` (a voice card's 3D bundle) left two
+#   PartialParsing spans on 1.185 and 1.187; `new (as)` is the same expression.
 # Like the first two, inside a string, regex or comment they only add a space or a pair
 # of brackets to our copy.
 #
@@ -87,7 +89,7 @@ _JS_PARSE_FIXES = (
     (re.compile(r"<!--"), "< !--"),
     (re.compile(r"-->"), "-- >"),
     (re.compile(r"\?\.(?=[0-9])"), "? ."),
-    (re.compile(r"\bnew(\s+)(as|satisfies)(\s*)\("), r"new\1(\2)\3("),
+    (re.compile(r"(?<![\w$.])new(\s+)(as|satisfies)(?![\w$])"), r"new\1(\2)"),
     (re.compile(r"(?<![\w$.#])static([ \t]*)\{"), r"static __sniff_static_block()\1{"),
 )
 

@@ -42,6 +42,9 @@ This release changes what a scan finds, so your apps are sniffed again after the
 - A regular expression with a quote in it, or a template string inside another, no
   longer makes Barkley lose track of where a card's functions start and end. Before,
   that could hide the code that keeps a login on Home Assistant.
+- A card whose minified code names a class `as` and builds it without brackets
+  (`new as`) is now read in full. Before, Semgrep skipped those lines and Barkley said
+  it couldn't fully read the file.
 - A page without Home Assistant's login that only hands out the app's own files, such
   as its card or panel code, no longer counts toward Exposure. Barkley checks that it
   serves a fixed folder inside the app, refuses any name that would leave it, that
