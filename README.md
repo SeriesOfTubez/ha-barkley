@@ -7,6 +7,8 @@
 
 Every integration gets a sniff test before it gets into the house.
 
+**Docs:** [ha-barkley.github.io/docs](https://ha-barkley.github.io/docs/)
+
 Barkley is the dog behind a static security scanner for Home Assistant Marketplace
 (formerly HACS) custom integrations and frontend cards. Custom integrations run
 unsandboxed inside the HA Python process; cards run in the HA frontend origin and can
@@ -125,8 +127,8 @@ entity you pick**, and they can be wrong.
 a scan can't push Home Assistant out of memory. A
 Diagnostics page shows each tool, the memory figure and the AppArmor profile in use.
 
-The [docs](docs/README.md) walk through every feature, page by page. They're also on
-[the website](https://ha-barkley.github.io/docs/). The app's own
+The [docs on the website](https://ha-barkley.github.io/docs/) walk through every
+feature, page by page. The app's own
 [documentation](addon/sniff_test/DOCS.md) has the details: every option, how auto-sniff
 and the AI features work, and what the app is allowed to do.
 
