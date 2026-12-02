@@ -175,7 +175,9 @@ _IMPORT = re.compile(r"""import\s*+\{([^}]*)\}\s*+from\s*+["'](\.{1,2}/[^"']+)["
 _NS_IMPORT = re.compile(r"""import\s*+\*\s*+as\s++[\w$]+\s++from\s*+["'](\.{1,2}/[^"']+)["']""")
 _DYN_IMPORT = re.compile(r"""import\s*+\(\s*+["'`](\.{1,2}/[^"'`]+)""")
 _REEXPORT = re.compile(r"""export\s*+(?:\*|\{[^}]*\})\s*+from\s*+["'](\.{1,2}/[^"']+)["']""")
-_ESM = re.compile(r"^[ \t]*+(?:import\s*+[\w{*\"']|export\s)", re.M)
+# (0.15.1) also `export{…}` / `export*` with no space, as bundlers write it, at the start
+# of a line or after a `;` or `}` (a classic script can't have one: it doesn't parse)
+_ESM = re.compile(r"(?:^|[;}])[ \t]*+(?:import\s*+[\w{*\"']|export\s|export[{*])", re.M)
 
 
 def _resolve(root: Path, frm: Path, spec: str) -> Path | None:
@@ -1629,19 +1631,27 @@ def _helper_safe(
     if _module_escapes(index, path):
         return False
     calls = 0
-    for f in _helper_scope(index, path, name):
+    callers = _helper_callers(index, path, name)
+    if callers is None:
+        return False
+    pairs, by_string = callers
+    for f, local in pairs:
         text = index.text(f)
         ids = _code_ids(text)
-        for m in re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", text):
+        for m in re.finditer(rf"(?<![\w$]){re.escape(local)}(?![\w$])", text):
             pos = m.start()
             if pos not in ids:
                 continue  # in a comment or a string ("name" in `obj["name"]` is below)
             budget[0] -= 1
             if budget[0] < 0:
                 return False
-            kind = _use(text, pos, name)
+            kind = _use(text, pos, local)
             if kind in ("definition", "import"):
                 continue
+            if _foreign_import(text, pos, local, path):
+                continue  # (0.15.1) another module's export of that name, renamed here
+            if not by_string and f == path and _export_entry(text, pos, local):
+                continue  # (0.15.1) the export whose importers are followed
             if kind != "call":
                 return False
             calls += 1
@@ -1654,7 +1664,7 @@ def _helper_safe(
                 a = _arg_text(text, args[i])
                 if mode == "assist":
                     # (0.15.1) the event itself, straight from Assist's own pipeline
-                    if not _assist_call(index, f, text, pos, name, a):
+                    if not _assist_call(index, f, text, pos, local, a):
                         return False
                     continue
                 if _text_safe(a, index, f):
@@ -1681,7 +1691,7 @@ def _helper_safe(
                     index, f, caller, ctx.used, depth + 1, budget
                 ):
                     return False
-        if re.search(rf"[\"'`]{re.escape(name)}[\"'`]", text):
+        if by_string and re.search(rf"[\"'`]{re.escape(local)}[\"'`]", text):
             return False  # `obj["name"](…)`: called by a name built at run time
     # No call in the app: whatever calls it isn't in the app (the browser, Home Assistant
     # or another page), so what it passes isn't known.
@@ -1735,6 +1745,33 @@ _NEW_BEFORE = re.compile(r"(?<![\w$])new\s++$")
 _DOT_BEFORE = re.compile(r"\.\s*+$")
 _BLOCK_AFTER = re.compile(r"\A\s*+\{")
 _LIST_AFTER = re.compile(r"\A\s*+[,}]")
+_RENAMED_AFTER = re.compile(r"\A\s++as\s++[A-Za-z_$][\w$]*+\s*+[,}]")
+_IMPORT_BEFORE = re.compile(r"(?<![\w$])import\s*+(?:type\s++)?\{[^{}]{0,2000}$")
+_FROM_AFTER = re.compile(r"""(?<=\})\s*+from\s*+["']([^"'\n]{1,500})["']""")
+
+
+def _foreign_import(text: str, pos: int, name: str, path: Path) -> bool:
+    """(0.15.1) `import { name as other } from "./chunk.js"`, where that file isn't the
+    helper's own: the name is the other module's export, given another name here, so it
+    says nothing about the helper (bundles do this in every chunk: `import{j as w}from…`
+    kept a token helper flagged whose only call passed "/api/…"). An export list's
+    `name as other` hands the helper out and stays a use; so does an import from the
+    helper's own file, or one whose source can't be read."""
+    after = text[pos + len(name) : pos + len(name) + 200]
+    if not _RENAMED_AFTER.match(after):
+        return False
+    if not _IMPORT_BEFORE.search(text[max(0, pos - 2000) : pos]):
+        return False
+    close = text.find("}", pos, pos + 2000)
+    if close < 0 or "{" in text[pos:close]:
+        return False
+    src = _FROM_AFTER.match(text, close + 1)
+    if src is None:
+        return False
+    own = src.group(1).split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1]
+    return bool(own) and own not in (path.name, path.stem)
+
+
 _LIST_BEFORE = re.compile(r"(?<![\w$])(?:import|export)\s*+(?:type\s++)?\{[^{}]{0,2000}$")
 
 
@@ -1762,9 +1799,134 @@ def _helper_scope(index: _Index, path: Path, name: str) -> list[Path]:
     local = (
         index.is_module(path)
         and re.search(rf"(?<![\w$])function\s*+\*?\s*+{n}\s*+\(", text) is not None
-        and re.search(rf"export[^;]{{0,200}}(?<![\w$]){n}(?![\w$])", text) is None
+        and not _exports_local(text, name)
     )
     return [path] if local else index.js_files()
+
+
+_ANY_IMPORT = re.compile(
+    r"""import\s*+(?:[A-Za-z_$][\w$]*+\s*+,\s*+)?\{([^{}]{0,4000})\}\s*+from\s*+["']([^"'\n]{1,500})["']"""
+)
+# Ways to reach a module's exports without naming them: `import * as ns`, a default import
+# beside it is fine, `import("…")`, and `export … from "…"` (passes them on).
+_WHOLE_MODULE = (
+    re.compile(
+        r"""import\s*+(?:[A-Za-z_$][\w$]*+\s*+,\s*+)?\*\s*+as\s++[\w$]+\s++from\s*+["']([^"'\n]{1,500})["']"""
+    ),
+    re.compile(r"""import\s*+\(\s*+["'`]([^"'`\n]{1,500})["'`]"""),
+    re.compile(
+        r"""export\s*+(?:\*(?:\s*+as\s++[\w$]+)?|\{[^{}]{0,4000}\})\s*+from\s*+["']([^"'\n]{1,500})["']"""
+    ),
+)
+
+
+def _spec_name(spec: str) -> str:
+    return spec.split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1]
+
+
+def _helper_callers(
+    index: _Index, path: Path, name: str
+) -> tuple[list[tuple[Path, str]], bool] | None:
+    """Where a helper can be called from, and by which name: (file, its name there)
+    pairs, and whether a string spelling the name counts as a use (`obj["name"]`).
+    (0.15.1) A function in a module that it exports only through an export list
+    (`export{p as b}`, as bundlers do) is called in other chunks by whatever name they
+    import it as (`import{b as X}from"…/chunk.js"`): those names are followed, file by
+    file. Files are matched by the import's file name (a second file of the same name
+    only adds calls to check). Any import of the whole module, `import()` of it, or
+    `export … from` it can reach the helper without a name: None. Anything else (a
+    classic script, a declared or default export) is every script under the helper's
+    own name, as before."""
+    text = index.text(path)
+    n = re.escape(name)
+    declared = re.search(rf"(?<![\w$])function\s*+\*?\s*+{n}\s*+\(", text) is not None
+    if not index.is_module(path) or not declared or _declared_export(text, name):
+        return [(f, name) for f in _helper_scope(index, path, name)], True
+    outer = [
+        (bits[2] if len(bits) == 3 and bits[1] == "as" else bits[0])
+        for m in _EXPORT_LIST.finditer(text)
+        if not m.group(2)
+        for bits in (part.split() for part in m.group(1).split(","))
+        if bits and bits[0] == name
+    ]
+    pairs: list[tuple[Path, str]] = [(path, name)]
+    if not outer:
+        return pairs, False
+    for other in index.js_files():
+        if other == path:
+            continue
+        t = index.text(other)
+        if path.name not in t:
+            continue
+        for rx in _WHOLE_MODULE:
+            if any(_spec_name(m.group(1)) == path.name for m in rx.finditer(t)):
+                return None
+        for m in _ANY_IMPORT.finditer(t):
+            if _spec_name(m.group(2)) != path.name:
+                continue
+            for orig, local in _specifiers(m.group(1)):
+                if orig in outer:
+                    if not re.fullmatch(r"[A-Za-z_$][\w$]*+", local):
+                        return None
+                    pairs.append((other, local))
+    return pairs, False
+
+
+_EXPORT_BEFORE = re.compile(r"(?<![\w$])export\s*+\{[^{}]{0,2000}$")
+_ENTRY_AFTER = re.compile(r"\A(?:\s++as\s++[A-Za-z_$][\w$]*+)?\s*+[,}]")
+
+
+def _export_entry(text: str, pos: int, name: str) -> bool:
+    """`name` at `pos` is an entry of this module's own export list (`export{name}`,
+    `export{name as b}`), not of an `export {…} from "…"`."""
+    after = text[pos + len(name) : pos + len(name) + 200]
+    if not _ENTRY_AFTER.match(after) or not _EXPORT_BEFORE.search(text[max(0, pos - 2000) : pos]):
+        return False
+    close = text.find("}", pos)
+    return close >= 0 and re.match(r"\s*+from(?![\w$])", text[close + 1 : close + 40]) is None
+
+
+def _declared_export(text: str, name: str) -> bool:
+    """`export function name`, `export const name =`, or `export default …name…`."""
+    n = re.escape(name)
+    return (
+        re.search(
+            rf"export\s++(?:default\s++)?(?:async\s++)?(?:function\s*+\*?\s*+|class\s++){n}(?![\w$])"
+            rf"|export\s++(?:const|let|var)\s[^;]{{0,200}}?(?<![\w$.]){n}\s*+=(?![=>])"
+            rf"|export\s++default\s[^;]{{0,200}}?(?<![\w$.]){n}(?![\w$])",
+            text,
+        )
+        is not None
+    )
+
+
+_EXPORT_LIST = re.compile(r"export\s*+\{([^{}]{0,4000})\}(\s*+from(?![\w$]))?")
+
+
+def _exports_local(text: str, name: str) -> bool:
+    """Does this module export its own `name`? A declaration (`export function name`,
+    `export const name =`), `export default …name…`, or an export list naming it as the
+    local side (`{name}`, `{name as x}`). (0.15.1) In `{_ as name}` the name is what
+    another module imports, not this one's `name`: a bundle's last line
+    `export{m as a,_ as d}` made a token helper `d` look exported, and every `d` in the
+    app was then read as its use. Any other use of the name in its own file (`export
+    const api = name`) is refused by the use check anyway."""
+    n = re.escape(name)
+    if re.search(
+        rf"export\s++(?:default\s++)?(?:async\s++)?(?:function\s*+\*?\s*+|class\s++){n}(?![\w$])"
+        rf"|export\s++(?:const|let|var)\s[^;]{{0,200}}?(?<![\w$.]){n}\s*+=(?![=>])"
+        rf"|export\s++default\s[^;]{{0,200}}?(?<![\w$.]){n}(?![\w$])",
+        text,
+    ):
+        return True
+    for m in _EXPORT_LIST.finditer(text):
+        if m.group(2):
+            continue  # `export {…} from "…"`: another module's names
+        for part in m.group(1).split(","):
+            bits = part.split()
+            if bits and bits[0] == name:
+                return True
+    return False
 
 
 _SEND = re.compile(

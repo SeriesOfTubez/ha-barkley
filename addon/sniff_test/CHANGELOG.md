@@ -45,6 +45,10 @@ This release changes what a scan finds, so your apps are sniffed again after the
 - A card whose minified code names a class `as` and builds it without brackets
   (`new as`) is now read in full. Before, Semgrep skipped those lines and Barkley said
   it couldn't fully read the file.
+- A card or panel built by a bundler (code split into chunks) that adds the login to a
+  request in one chunk and calls it from others is now followed across the chunks.
+  Before, a chunk importing something under the same short name, or the helper being
+  shared under another name, was enough to keep the alarm.
 - A page without Home Assistant's login that only hands out the app's own files, such
   as its card or panel code, no longer counts toward Exposure. Barkley checks that it
   serves a fixed folder inside the app, refuses any name that would leave it, that
