@@ -49,7 +49,8 @@ class Tag(StrEnum):
     # stays in the stored report and the capability score. (0.15, his decision 2026-11-21)
     # It doesn't count toward Threat or Exposure and isn't listed under "What it can do":
     # the panel lists it apart, as a test script Home Assistant never loads. Not set when
-    # a computed import could load the file (scanner.loadable_tests).
+    # a computed import could load the file (scanner.loadable_tests). (0.15.1) Also set on
+    # JavaScript and TypeScript a browser can't run (analyzers/js_runs.py).
     TEST_CODE = "test-code"
 
 

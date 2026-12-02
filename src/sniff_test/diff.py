@@ -129,7 +129,7 @@ def _where(f: dict[str, Any]) -> str:
 
 
 TEST_RANK = 20  # (0.15) a change in a test script HA never loads: listed, never a headline
-_IN_TEST = " (in a test script Home Assistant never loads)"
+_IN_TEST = " (in a file that never runs in Home Assistant)"
 
 
 def _in_test(f: dict) -> bool:

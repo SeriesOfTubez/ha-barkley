@@ -2406,7 +2406,7 @@ def _picked_line(shape: dict[str, Any]) -> str:
 
 
 def _test_requests(r: Any) -> str:
-    """Requests in the developer's own test scripts, which Home Assistant never loads:
+    """Requests in the developer's own files, which never run in Home Assistant:
     counted, not listed as the app's."""
     t = r.get("test_code") if isinstance(r, dict) else None
     if not isinstance(t, dict) or not isinstance(t.get("count"), int) or t["count"] < 1:
@@ -2414,7 +2414,7 @@ def _test_requests(r: Any) -> str:
     files = ", ".join(f"<code>{e(f, 120)}</code>" for f in t.get("files") or []
                       if isinstance(f, str))  # fmt: skip
     return (f'<div class="zs mt2">{_count(t["count"], "more request is", "more requests are")} '
-            "in the developer's test scripts, which Home Assistant never loads"
+            "in the developer's own files, which never run in Home Assistant"
             f"{f' ({files})' if files else ''}. They aren't listed here.</div>")  # fmt: skip
 
 
@@ -3649,10 +3649,11 @@ def test_scripts_html(report: dict[str, Any]) -> str:
         items.append(f"<li>and {_count(rest, 'more file', 'more files')}</li>")
     n = len(by)
     return (
-        f'<details class="tests"><summary>Ignored test scripts that aren\'t loaded '
+        f'<details class="tests"><summary>Ignored files that never run in Home Assistant '
         f"({n} file{'s' * (n != 1)})</summary>"
         f'<p class="small">{"This file is" if n == 1 else "These files are"} the developer\'s '
-        "tests. No part of the app that Home Assistant loads imports "
+        "own: tests, tools, or the source code a page is built from. Nothing Home Assistant "
+        f"loads uses {'it' if n == 1 else 'them'}, and a browser can't run "
         f"{'it' if n == 1 else 'them'}, so {'it never runs' if n == 1 else 'they never run'} "
         "in your home. Barkley read "
         f"{'it' if n == 1 else 'them'}, but what it saw there doesn't count toward Threat or "

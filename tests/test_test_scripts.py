@@ -43,7 +43,7 @@ def test_the_panel_lists_them_apart_and_nowhere_else():
     assert [f["rule_id"] for f in v["findings"]] == ["ha-http-client"]
     assert {f["rule_id"] for f in v["test_scripts"]} == {"ha-exfil-taint", "ha-unauth-view"}
     html = ui.test_scripts_html(v)
-    assert "Ignored test scripts that aren't loaded (1 file)" in html
+    assert "Ignored files that never run in Home Assistant (1 file)" in html
     assert "<code>tests/test_api.py</code>" in html
     assert "line 9" in html and "line 30" in html
     assert "doesn't count toward Threat or Exposure" in html
@@ -55,7 +55,7 @@ def test_the_fold_sits_in_the_scan_details_not_under_what_it_can_do():
     v = shown.view(_report())
     page = ui.render_app("", 1, v, [], name="acme").decode()
     head, _, rest = page.partition("In short")
-    assert "Ignored test scripts" in head and "Ignored test scripts" not in rest
+    assert "Ignored files that never run" in head and "Ignored files that never run" not in rest
     can_do = rest.split("What Barkley found")[1].split("</section>")[0]
     assert "tests/test_api.py" not in can_do
 
@@ -92,7 +92,7 @@ def test_an_update_that_changes_a_test_script_is_never_a_headline():
     old = rep([fnd(3, "ha-http-client", "low", file="custom_components/acme/api.py")])
     new = _report()
     d = diff.diff(old, new)
-    tests = [c for c in d["changes"] if "test script" in c["text"]]
+    tests = [c for c in d["changes"] if "never runs in Home Assistant" in c["text"]]
     assert len(tests) == 2
     assert all(c["rank"] < diff.HEADLINE_RANK for c in tests)
 

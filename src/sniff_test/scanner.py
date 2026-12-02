@@ -15,6 +15,7 @@ from sniff_test.analyzers import (
     js_address,
     js_remote,
     js_requests,
+    js_runs,
     libraries,
     npm_meta,
     osv,
@@ -144,8 +145,13 @@ def loadable_tests(findings: list[Finding], tests: frozenset[str]) -> frozenset[
 def _label_test_code(findings: list[Finding], target: Target) -> list[Finding]:
     """(0.14.0) Tag findings in test files no runtime module imports (py_precision).
     (0.15) A tagged finding is left out of the readings and of "What it can do"; the panel
-    lists it apart (shown.py)."""
-    tests = loadable_tests(findings, py_precision.test_only_files(Resolver(target.root)))
+    lists it apart (shown.py). (0.15.1, his decision 2026-12-01) Also JavaScript and
+    TypeScript a browser can't run (js_runs: a package imported by name, TypeScript-only
+    syntax), in a card as in an integration."""
+    tests: frozenset[str] = frozenset()
+    if target.kind is TargetKind.INTEGRATION:
+        tests = loadable_tests(findings, py_precision.test_only_files(Resolver(target.root)))
+    tests |= js_runs.never_run(target.root)
     return [
         dataclasses.replace(f, tags=f.tags | {Tag.TEST_CODE}) if f.file in tests else f
         for f in findings
@@ -288,8 +294,7 @@ def scan(
         if target.kind is TargetKind.PLUGIN:  # (0.15) code it loads from a code CDN
             findings = js_remote.merge(findings, js_remote.loads_in(target.root))
             findings = js_address.add(findings, target.root)  # settings from the address
-        if target.kind is TargetKind.INTEGRATION:
-            findings = _label_test_code(findings, target)
+        findings = _label_test_code(findings, target)
         findings = apply_exposure(_dedupe(findings), exposure)
         # (#19) one "What it can do" finding per Python function (py_group)
         findings = py_group.group(findings, target.root)

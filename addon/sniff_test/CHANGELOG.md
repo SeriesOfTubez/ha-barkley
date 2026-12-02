@@ -49,6 +49,11 @@ This release changes what a scan finds, so your apps are sniffed again after the
   request in one chunk and calls it from others is now followed across the chunks.
   Before, a chunk importing something under the same short name, or the helper being
   shared under another name, was enough to keep the alarm.
+- The developer's own scripts and sources that ship with an app, but that a browser
+  can't run, no longer count toward Threat or Exposure: a script that imports a package
+  by name (such as a Playwright test or a build config), TypeScript the served code is
+  built from, and anything that imports one of them. They're listed apart, like test
+  scripts already were, under "Ignored files that never run in Home Assistant".
 - A page without Home Assistant's login that only hands out the app's own files, such
   as its card or panel code, no longer counts toward Exposure. Barkley checks that it
   serves a fixed folder inside the app, refuses any name that would leave it, that
