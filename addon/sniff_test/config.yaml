@@ -25,9 +25,9 @@ panel_title: Barkley
 #   `hacs/repositories/list`) over the Core websocket proxy: installed integrations and
 #   cards with their installed and available versions.
 # - POST /core/api/services/ai_task/generate_data?return_response: only when the user
-#   clicks "Explain this app" with `ai_entity` set. It sends findings about a public
-#   repo to the AI provider behind that entity; no HA data. With `ai_mode: deep`, a click
-#   on "Explain in context" also sends up to 150 lines of that app's own code (public
+#   clicks "Explain this integration" (or card) with `ai_entity` set. It sends findings
+#   about a public repo to the AI provider behind that entity; no HA data. With `ai_mode: deep`, a click
+#   on "Explain in context" also sends up to 150 lines of that project's own code (public
 #   on GitHub, captured at scan time), never anything from the HA config.
 # - POST /core/api/template with one fixed template that returns only the ids and names
 #   of ai_task entities, for the panel's AI dropdown (nothing else is read).

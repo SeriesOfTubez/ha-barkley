@@ -145,7 +145,7 @@ def group(findings: list[Finding], root: Path) -> list[Finding]:
         if scope.admin:
             extra += (
                 " Only an administrator can run this command (`@websocket_api.require_admin`); "
-                "that limits who can trigger it, not what the app's own code can do."
+                "that limits who can trigger it, not what the integration's own code can do."
             )
         out.append(dataclasses.replace(first, message=first.message + extra) if extra else first)
     return out

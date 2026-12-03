@@ -66,7 +66,9 @@ def test_export_has_the_readings_and_not_the_score(evil):
     assert brief["verdict"] == out["verdict"]["label"]
     assert brief["contract"]["readings_are_final"] is True
     assert "score_is_final" not in brief["contract"]
-    assert brief["contract"]["rules"][0].startswith("Barkley gives an app two readings")
+    assert brief["contract"]["rules"][0].startswith(
+        "Barkley gives each integration or card two readings"
+    )
     # the stored form is left alone
     assert evil["schema_version"] == 1
     assert "score" in evil and "readings" not in evil

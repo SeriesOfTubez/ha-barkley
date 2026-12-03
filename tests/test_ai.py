@@ -126,7 +126,7 @@ def test_explain_flow_shows_text_and_never_changes_the_score(tmp_path):
     store, base, httpd = _serve(tmp_path, fake_ai)
     sid = store.save(_report())
     _, _, page = get(f"{base}/scan/{sid}")
-    assert "Explain this app" in page and "ai_task.test" in page
+    assert "Explain this integration" in page and "ai_task.test" in page
     assert post(f"{base}/explain", {"token": token(base), "scan": sid})[0] == 303
     _wait(httpd, sid)
     assert calls and calls[0][0] == "ai_task.test"
@@ -186,7 +186,7 @@ def test_picker_lists_ai_task_entities_and_saves_the_choice(tmp_path):
     assert httpd.panel.ai_entity == "ai_task.local"
     assert store.setting("ai_entity") == "ai_task.local"
     _, _, page = get(f"{base}/scan/{sid}")
-    assert "Explain this app" in page and 'action="/explain"' in page
+    assert "Explain this integration" in page and 'action="/explain"' in page
     httpd.shutdown()
     # the saved choice survives a restart and wins over the option
     httpd = server.serve(store, lambda r, f: {}, "127.0.0.1", 0, {"127.0.0.1"},

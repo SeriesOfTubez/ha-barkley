@@ -284,7 +284,7 @@ def read(h: py_flow.Handoff, lib: _Lib) -> dict[str, Any]:
     tracer = py_flow.Tracer(reader)
     entry = _entry(tracer, h)
     if entry is None:
-        return {**base, "state": "unread", "why": "the function the app calls isn't in it"}
+        return {**base, "state": "unread", "why": "the function the integration calls isn't in it"}
     tracer.entries = [entry]
     found, _ = py_requests._read(reader, None, tracer=tracer)
     passed = {o for lead, _held in h.passed.values() for o in lead}

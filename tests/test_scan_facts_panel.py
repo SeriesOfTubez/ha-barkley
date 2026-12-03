@@ -97,10 +97,10 @@ ENV = {
 def test_environment_variables_are_listed_by_name():
     html = ui.environment_html({"environment": ENV})
     assert "<h2>Environment variables it uses</h2>" in html
-    assert "Reads <code>ACME_HOME</code>. The app sets this one itself." in html
+    assert "Reads <code>ACME_HOME</code>. It sets this one itself." in html
     assert "Reads <code>TZ</code>. <span" in html and "a.py:7" in html
     assert "Sets or removes <code>ACME_HOME</code>." in html
-    assert "Reads one more whose name is put together while the app runs." in html
+    assert "Reads one more whose name is put together while it runs." in html
     assert "Also takes all of them at once in 2 places" in html
     assert "Where: <code>run.py</code> lines 5 and 9" in html
 
@@ -121,7 +121,7 @@ def test_an_app_that_only_copies_the_whole_environment_says_so_plainly():
     assert ui.environment_html({}) == "" and ui.environment_html({"environment": "x"}) == ""
     empty = dict(ENV, reads=[], writes=[], unnamed_reads=0, whole={"count": 0, "at": []})
     none = ui.environment_html({"environment": empty})  # checked, none used: said plainly
-    assert "This app neither reads nor sets any environment variables." in none
+    assert "This integration neither reads nor sets any environment variables." in none
     bad = dict(ENV, reads=[{"name": "<img src=x>", "count": 1, "at": ["<i>"]}])
     out = ui.environment_html({"environment": bad})
     assert "<img" not in out and "<i>" not in out
@@ -173,7 +173,7 @@ def test_a_site_without_a_request_says_so_once_the_scan_read_requests():
 
 def test_requests_without_a_site_are_one_sentence_with_the_detail_folded():
     html = ui.zones_html(_report(elsewhere=[SHAPES[0], SHAPES[1]]))
-    assert "4 requests go to an address the code only works out while the app runs" in html
+    assert "4 requests go to an address the code only works out while it runs" in html
     assert "(3 POST, 1 GET)" in html and "<summary>Where in the code</summary>" in html
 
 

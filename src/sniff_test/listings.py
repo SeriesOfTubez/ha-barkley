@@ -118,9 +118,9 @@ def note_html(listing: dict[str, str] | None) -> str:
         return ""
     why = f" Their reason: {e(listing['reason'], 200)}" if listing.get("reason") else ""
     if listing["type"] == "critical":
-        return (f'<div class="banner bad">{icon("alert", 16)} <b>The Marketplace removed this app '
-                f"as critical, for a security problem.</b>{why}</div>")  # fmt: skip
-    return f'<div class="banner">The Marketplace has removed this app.{why}</div>'
+        return (f'<div class="banner bad">{icon("alert", 16)} <b>The Marketplace removed '
+                f"this project as critical, for a security problem.</b>{why}</div>")  # fmt: skip
+    return f'<div class="banner">The Marketplace has removed this project.{why}</div>'
 
 
 def chip(listing: dict[str, str] | None) -> tuple[str, str] | None:

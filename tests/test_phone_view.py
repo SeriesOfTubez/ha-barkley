@@ -49,7 +49,7 @@ def test_the_short_view_ends_with_show_details() -> None:
     out = ui.render_app("", 4, report(f("ha-unauth-view"), f("ha-read-secrets", n=1)), [])
     out = out.decode()
     assert '<div class="short">' in out and "Hide details" not in out
-    more = out[out.index("<h2>More about this app</h2>") :]
+    more = out[out.index("<h2>More about this integration</h2>") :]
     assert 'class="box phone"' in out
     assert "What it touches" in more and "Where it connects" in more
     assert 'href="/scan/4?all=1#found">Show details</a>' in out

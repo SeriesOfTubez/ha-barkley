@@ -320,7 +320,7 @@ def test_npms_empty_stand_in_for_a_removed_package_is_a_note():
     assert (note.rule_id, note.severity, note.tags) == ("dep-npm-standin", Severity.INFO,
                                                        frozenset())  # fmt: skip
     assert "no code" in note.message
-    told = "It was added to the app's lockfile after npm emptied it on 2020-03-12."
+    told = "It was added to the project's lockfile after npm emptied it on 2020-03-12."
     [note] = osv.to_findings([p], "package-lock.json", set(), standin_history=lambda n: told)
     assert note.message.endswith(told)
     p = osv._Pkg("acme.js", "0.0.2", "npm", {"MAL-1": {"id": "MAL-1"}}, [{"ids": ["MAL-1"]}])
@@ -712,12 +712,12 @@ def test_the_stand_ins_history_from_the_lockfile_and_npms_date(monkeypatch):
 
     never = GH([], None)
     tell = npm_meta.standin_history("acme/card", never)("package-lock.json")
-    assert "before the app's lockfile existed" in tell("node.js")
+    assert "before the project's lockfile existed" in tell("node.js")
     assert never.asked == [
         "/repos/acme/card/commits?path=package-lock.json&until=2020-03-12T18:00:00.000Z&per_page=1"
     ]
     after = GH([{"sha": "abc"}], '{"packages": {"node_modules/other": {}}}')
-    assert "added to the app's lockfile after npm emptied it on 2020-03-12" in (
+    assert "added to the project's lockfile after npm emptied it on 2020-03-12" in (
         npm_meta.standin_history("acme/card", after)("package-lock.json")("node.js")
     )
     before = GH([{"sha": "abc"}], '{"packages": {"node_modules/node.js": {}}}')

@@ -5,31 +5,32 @@ https://github.com/SeriesOfTubez/ha-barkley/releases
 
 ## 0.15.1
 
-This release changes what a scan finds, so your apps are sniffed again after the update.
+This release changes what a scan finds, so your integrations and cards are sniffed
+again after the update.
 
 **The JSON report and the command line say what the panel says**
 
-- The JSON report (`scan -o`, `scan --json` and the Technical report link on an app's
+- The JSON report (`scan -o`, `scan --json` and the Technical report link on a project's
   page) has the Threat and Exposure readings and a verdict that matches the console and
-  the panel. Before, it still had the old 0–100 score and its verdict, so a clean app
+  the panel. Before, it still had the old 0–100 score and its verdict, so a clean project
   could read as Very Sus there.
 - The old 0–100 number is gone from the command line and the JSON. It added everything
   the code uses into one number that didn't mean much either way. In its place they list
-  what the app touches, the seven parts of Home Assistant in the picture on an app's
+  what the project touches, the seven parts of Home Assistant in the picture on a project's
   page, and whether it reads or changes each one. The JSON keeps `score` and `raw_score`
   for one more release, under `deprecated`, and its `schema_version` is 2.
 - `sniff-test history` and `sniff-test diff` show the readings in place of the score.
 
 **Faster scans**
 
-- Semgrep, the code scanner Barkley uses, is updated from 1.185.0 to 1.187.0. On 44 apps
+- Semgrep, the code scanner Barkley uses, is updated from 1.185.0 to 1.187.0. On 44 projects
   from the Marketplace, scans took about 7% less time. It also follows a login token
   read from the browser's saved login through `JSON.parse`, which the old version missed.
 
 **Fewer false alarms**
 
 - A `compile()` whose result is thrown away, such as a check for syntax errors before a
-  reload, no longer counts as running code built while the app runs.
+  reload, no longer counts as running code built while it runs.
 - An integration importing its own package (`import_module(__package__)`) no longer
   counts as loading code whose name it works out.
 - A card that builds its address as `"".concat(location.origin, "/api/…")`, the way
@@ -38,7 +39,7 @@ This release changes what a scan finds, so your apps are sniffed again after the
   Assist sends with it (`tts_output.url`) is no longer read as sending your login
   elsewhere. Home Assistant always makes that address its own (`/api/tts_proxy/…`).
   This holds only when the address comes straight from Assist, nothing in the card
-  changes it on the way, and nothing in the app takes over Assist or speech.
+  changes it on the way, and nothing in the card takes over Assist or speech.
 - A regular expression with a quote in it, or a template string inside another, no
   longer makes Barkley lose track of where a card's functions start and end. Before,
   that could hide the code that keeps a login on Home Assistant.
@@ -49,15 +50,15 @@ This release changes what a scan finds, so your apps are sniffed again after the
   request in one chunk and calls it from others is now followed across the chunks.
   Before, a chunk importing something under the same short name, or the helper being
   shared under another name, was enough to keep the alarm.
-- The developer's own scripts and sources that ship with an app, but that a browser
+- The developer's own scripts and sources that ship with a project, but that a browser
   can't run, no longer count toward Threat or Exposure: a script that imports a package
   by name (such as a Playwright test or a build config), TypeScript the served code is
   built from, and anything that imports one of them. They're listed apart, like test
   scripts already were, under "Ignored files that never run in Home Assistant".
-- A page without Home Assistant's login that only hands out the app's own files, such
+- A page without Home Assistant's login that only hands out the project's own files, such
   as its card or panel code, no longer counts toward Exposure. Barkley checks that it
-  serves a fixed folder inside the app, refuses any name that would leave it, that
-  nothing in the app writes into that folder, and that the folder holds no links to
+  serves a fixed folder inside the project, refuses any name that would leave it, that
+  nothing in the project writes into that folder, and that the folder holds no links to
   other files. If any of that doesn't hold, the page counts as before.
 
 **Webhooks**
@@ -69,17 +70,17 @@ This release changes what a scan finds, so your apps are sniffed again after the
   address is written in the code counts more: anyone who reads the code can use it.
 - A webhook key written in the code counts like an address written in the code: anyone
   who reads the code has it. That covers a key compared directly, a constant holding
-  one, and an HMAC or JWT key. A key read from the app's settings, secrets or the
+  one, and an HMAC or JWT key. A key read from the integration's settings, secrets or the
   environment still counts as a key.
 - Barkley now sees a key sent in the request's body too (JSON, a form, or parsed text),
   not only in a header or the address.
 - A page that opens without Home Assistant's login is described in plainer words.
 
-**An app's page**
+**The page for each integration and card**
 
 - The card at the top is tidier. The kind and version sit beside the name, the verdict
   has a mark in its color, and Sniff again is a button at the top right. The facts are
-  one quieter row, and a strip under the readings says how the app was checked, with
+  one quieter row, and a strip under the readings says how the project was checked, with
   Other versions and Check advisories again beside it.
 
 **Other changes**
@@ -88,6 +89,9 @@ This release changes what a scan finds, so your apps are sniffed again after the
   moves to https://github.com/ha-barkley/ha-barkley.
 - The app's Documentation tab and its link point to the new website,
   https://ha-barkley.github.io/, where the docs now live.
+- In Home Assistant an app is an add-on. Barkley's pages, notifications and docs now say
+  integration, card or project where they used to say app for what Barkley scans.
+  "App" is left only where it means a Home Assistant app, such as Barkley itself.
 - PyYAML 6.0.4, which fixes slow expansion of YAML merge keys. Barkley reads YAML from
   the repos it scans.
 

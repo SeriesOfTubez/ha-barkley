@@ -85,14 +85,14 @@ def test_every_python_package_is_listed_the_apps_own_first():
     ])  # fmt: skip
     html = ui.supply_html(rep)
     assert "Python packages (3)" in html
-    assert ("Home Assistant installs 3 Python packages for this app. The app asks for one of "
+    assert ("Home Assistant installs 3 Python packages for this integration. It asks for one of "
             "them itself, and the other 2 come along with it. Home Assistant 2026.11.2 already "
             "ships 1 of them at the same version.") in html  # fmt: skip
     # (0.15, his report) affected packages come first: malware, then known vulnerabilities,
     # each with an icon; then the app's own, then the rest
     assert html.index("<code>zlib-extra") < html.index("<code>acme-client") < html.index(
         "<code>anyio")  # fmt: skip
-    assert "the app asks for it" in html and "comes along" in html
+    assert "asked for directly" in html and "comes along" in html
     assert "Home Assistant already ships it" in html
     assert 'class="pk bug">' in html and "2 known vulnerabilities</span>" in html
     assert 'class="pk bad">' in html and "malware warning</span>" in html
@@ -132,7 +132,7 @@ def test_a_long_package_list_folds_and_names_are_escaped():
 def test_a_scan_without_the_resolved_list_says_so():
     pk = [("pypi/acme-client", "depends_on", {"requirement": "acme-client>=2", "direct": True})]
     html = ui.supply_html(_report(pk))
-    assert "The app asks for one Python package." in html
+    assert "It asks for one Python package." in html
     assert "didn't work out what those bring along" in html.replace("&#x27;", "'")
 
 
@@ -156,7 +156,7 @@ def test_code_that_arrives_while_running_is_listed_from_the_scans_items():
     assert "views.py" not in html
     assert "never sees code that arrives later" in html
     none = ui.supply_html(_report())
-    assert "Barkley found nothing that installs packages while the app runs." in none
+    assert "Barkley found nothing that installs packages while the integration runs." in none
     part = _report()
     part["complete"] = False
     assert "In the part Barkley could check, it found nothing" in ui.supply_html(part)

@@ -187,7 +187,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--ai-entity",
         default=env("BARKLEY_AI_ENTITY", ""),
         metavar="ai_task.NAME",
-        help="AI Task entity for 'Explain this app' (empty: off; the panel can pick one) "
+        help="AI Task entity for 'Explain this integration' (empty: off; the panel can pick one) "
         "(BARKLEY_AI_ENTITY)",
     )
     v.add_argument(

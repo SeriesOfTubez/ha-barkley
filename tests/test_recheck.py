@@ -440,12 +440,12 @@ def test_changed_advisories_notify_with_counts_and_scores_never_package_names(da
     new_id = job.scan_ids[1]
     ((title, message, nid),) = fakes.bell
     assert title == "Barkley: acme/card v1 (advisories changed)" and nid == "barkley_acme_card"
-    assert message.startswith("A package this app uses is now listed as malicious.")
+    assert message.startswith("A package this card uses is now listed as malicious.")
     assert "🔴 Threat: found · 🔴 Exposure: high (10, was 1)" in message  # (0.15) no score
     want = ("What changed: 1 package now listed as malicious, 1 package now with known "
             "vulnerabilities, 1 package with different advisories than before.")  # fmt: skip
     assert want in message
-    assert "Barkley didn't scan the app's code again" in message
+    assert "Barkley didn't scan its code again" in message
     assert f"scan @{new_id} and what changed (@{sid} → @{new_id})" in message
     for leak in (HOSTILE_PKG, "yaml-lib", "third", "GHSA", "MAL-"):
         assert leak not in message and leak not in title

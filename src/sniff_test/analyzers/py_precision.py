@@ -747,7 +747,7 @@ def stored_pickle(f: Finding) -> Finding:
         message=(
             "Decodes data it was handed or kept and loads it with pickle. Pickle can run "
             "code while loading, so whoever can change that data could run code in Home "
-            "Assistant. The data isn't written in the app, so this is not hidden code."
+            "Assistant. The data isn't written in the code, so this is not hidden code."
         ),
     )
 
@@ -1128,7 +1128,7 @@ def _token_check(f: Finding) -> Finding:
         title="Checks login tokens sent to it",
         severity=Severity.LOW,
         message=(
-            "Checks whether a login token or a signed link someone sent to the app is "
+            "Checks whether a login token or a signed link someone sent to it is "
             "valid, and whose it is, the way Home Assistant's own login check does. Only "
             "that is used: the token itself and the key that signs it aren't read."
         ),
@@ -1979,9 +1979,9 @@ def static_view(f: Finding, res: Resolver, skipped_links: list[str]) -> Finding 
         severity=Severity.INFO,
         message=(
             f"A page that opens without logging in to Home Assistant, but only hands out the "
-            f"files in its own folder ({rel}/), the same files that come with the app. It "
-            "refuses any name that would leave that folder, and nothing in the app writes "
+            f"files in its own folder ({rel}/), the same files that come with the integration. It "
+            "refuses any name that would leave that folder, and nothing in the integration writes "
             "into it. Browsers load a dashboard card's or panel's code without the login, "
-            "which is why apps do this."
+            "which is why integrations do this."
         ),
     )

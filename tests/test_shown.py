@@ -301,7 +301,7 @@ def test_report_links_carry_versions_not_secrets():
 def test_in_short_says_what_it_can_do():
     r = rep([fnd(1, "ha-auth-change-users"), fnd(2, "ha-foreign-entry-data")])
     text = ui.in_short(r)
-    assert "It can change who can log in" in text and "read other apps" in text
+    assert "It can change who can log in" in text and "read other integrations" in text
 
 
 def test_a_plus_star_with_seven_days_grace():
@@ -337,7 +337,7 @@ def test_the_repository_is_a_link_to_github():
 
 @pytest.mark.parametrize(("title", "phrase"), [
     ("Changes who can log in to Home Assistant", "change who can log in to Home Assistant"),
-    ("Reads other apps' settings", "read other apps' settings"),
+    ("Reads other integrations' settings", "read other integrations' settings"),
     ("Runs other programs", "run other programs"),
     ("Has a page", "have a page"),
     ("Fetches x", "fetch x"),

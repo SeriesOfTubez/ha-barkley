@@ -24,7 +24,7 @@ After an update, check that the AppArmor line names Barkley's own profile, endin
 ## A scan says "Unfinished"
 
 Something that may work next time went wrong, such as a timeout or an unreachable
-service. The app's page says which part didn't finish, Threat reads "None found so far"
+service. The project's page says which part didn't finish, Threat reads "None found so far"
 when nothing was found in the part that did, and the scan isn't reused. Click **Sniff
 again**, or
 **Sniff N unfinished again** on the first page. If it keeps happening, open Diagnostics, because a tool that fails there fails in every scan.
@@ -34,7 +34,7 @@ again**, or
 Home Assistant sets no memory limit for apps, so Barkley guards itself. With under 2 GB
 available on the box the panel warns. By default it won't start a scan with under 1 GB
 free. Settings → Low memory lowers that to 0.5 GB, or turns it off, if you accept that
-Home Assistant may run short. Most scans use under 0.5 GB; a few big apps use far more.
+Home Assistant may run short. Most scans use under 0.5 GB; a few big projects use far more.
 On a small box keep Parallel scans at 1.
 
 ## Every scan fails: "CPU ISA level is lower than required"
@@ -60,11 +60,11 @@ to run.
 
 ## "Out of temporary space"
 
-Each scan keeps its copy of the app in the temporary folder while it reads it, plus the
+Each scan keeps its copy of the project in the temporary folder while it reads it, plus the
 packed files it unpacks (at most 32 MB) and, for a library that is published only as
 source, that library's archive (its list of dependencies is read from it; nothing is
 built). Since 0.15 GuardDog is gone, so Barkley no longer downloads every library of an
-integration, and a scan needs far less room than before. It downloads only the libraries an integration hands the login you gave it (or an address) to, at most four per scan and up to 40 MB each, and reads them as text. A very large app still needs space for its copy. When the folder fills up, the scan is Unfinished and says "out of temporary space:
+integration, and a scan needs far less room than before. It downloads only the libraries an integration hands the login you gave it (or an address) to, at most four per scan and up to 40 MB each, and reads them as text. A very large project still needs space for its copy. When the folder fills up, the scan is Unfinished and says "out of temporary space:
 N MB free in …". Diagnostics shows the free space next to `TMPDIR`. In the app the temporary folder is on
 Home Assistant's data disk. Standalone uses `/data/tmp`; on the command line, set
 `TMPDIR` to a folder with about 1 GB free.
@@ -88,7 +88,7 @@ you run. Later checks reuse both.
 
 ## Barkley flagged something that looks fine
 
-Use **Report a false positive** under the item on the app's page. It opens a new public
+Use **Report a false positive** under the item on the project's page. It opens a new public
 issue on Barkley's GitHub with the versions, the rule, the file and the line filled in;
 you write why it's wrong and submit it yourself. There is no Accept or Mark reviewed
 since 0.15.

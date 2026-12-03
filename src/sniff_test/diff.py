@@ -837,8 +837,8 @@ WHAT = {
     ),
     "sidebar": ("sidebar page", "sidebar pages", "adds {n} {noun}", "no longer adds {n} {noun}"),
     "commands": (
-        "command the app and dashboards can send it",
-        "commands the app and dashboards can send it",
+        "command the Home Assistant app and dashboards can send it",
+        "commands the Home Assistant app and dashboards can send it",
         "accepts {n} more {noun}",
         "no longer accepts {n} {noun}",
     ),

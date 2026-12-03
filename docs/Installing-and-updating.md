@@ -5,7 +5,7 @@
 - Home Assistant OS (Barkley is an app, and only Home Assistant OS has apps), on amd64
   or aarch64. With Home Assistant Container, or to run Barkley on another machine than a
   small box, see [Standalone (no Supervisor)](Standalone.md).
-- About 200 MB for the download. Most scans use under 0.5 GB of memory, a few big apps
+- About 200 MB for the download. Most scans use under 0.5 GB of memory, a few big projects
   far more; by default Barkley won't start a scan with under 1 GB free. See
   [Diagnostics and troubleshooting](Diagnostics-and-troubleshooting.md) for the memory guard.
 
@@ -25,7 +25,7 @@ the first start; the [options](Options.md) all have defaults.
 - Auto-sniff is on by default: installs, updates and offered updates are sniffed and you
   get a notification. To get them on your phone as well or instead, or to turn them
   off, use Send notifications to on the Settings page. See [Auto-sniff and notifications](Auto-sniff-and-notifications.md).
-- A GitHub token is optional but useful when you sniff many apps in a row. See
+- A GitHub token is optional but useful when you sniff many integrations or cards in a row. See
   [Options](Options.md).
 
 ## Updating
@@ -37,9 +37,9 @@ rules. Your stored scans and their history are kept either way.
 
 **Updating from 0.14 to 0.15:** 0.15 changes what a scan finds, so the list offers that
 button once. The 0–100 score is replaced by two readings, Threat and Exposure (see
-[An app's page](An-apps-page.md)). Reviews, Malware check only and Addresses you trust are
+[The page for each integration and card](An-apps-page.md)). Reviews, Malware check only and Addresses you trust are
 removed, and on its first start 0.15 deletes what 0.14 stored for them: the findings you
-accepted, the addresses you trusted and the apps set to Malware check only. Stored scans
+accepted, the addresses you trusted and the projects set to Malware check only. Stored scans
 and your other settings stay.
 
 ## Checking the image's signature (optional)

@@ -86,7 +86,7 @@ def as_note(f: Finding) -> Finding:
         supersedes=frozenset({"card-eval"}),
         message=(
             "This code downloads JavaScript from an address it is handed and runs it. "
-            "Barkley lists any script address it sees written in the app as code the app may "
+            "Barkley lists any script address it sees written in the code as code it may "
             "load. Code a loader gets from an address Barkley can't see was never read."
         ),
     )

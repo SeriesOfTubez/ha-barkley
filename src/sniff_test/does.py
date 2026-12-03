@@ -31,7 +31,7 @@ from sniff_test.report import logins
 
 ROOMS = (  # key, label, icon
     ("users", "Users and logins", "user"),
-    ("apps", "Other apps' settings", "puzzle"),
+    ("apps", "Other integrations' settings", "puzzle"),
     ("devices", "Devices and entities", "bulb"),
     ("files", "Files on the system", "file"),
     ("programs", "Programs and the system", "term"),
@@ -52,8 +52,12 @@ RULE_ROOM: dict[str, tuple[str, str, str]] = {
     "ha-auth-list-users": ("users", READS, "reads the list of users"),
     "ha-auth-token-check": ("users", READS, "checks login tokens sent to it"),
     "ha-read-auth-storage": ("users", READS, "opens the login and password storage"),
-    "ha-foreign-entry-data": ("apps", READS, "reads other apps' saved passwords and settings"),
-    "ha-foreign-entry-options": ("apps", READS, "reads other apps' settings"),
+    "ha-foreign-entry-data": (
+        "apps",
+        READS,
+        "reads other integrations' saved passwords and settings",
+    ),
+    "ha-foreign-entry-options": ("apps", READS, "reads other integrations' settings"),
     "ha-bulk-location-read": ("devices", READS, "reads where the people in your home are"),
     "ha-read-secrets": ("files", READS, "reads your secrets file"),
     "ha-read-own-secret": ("files", READS, "reads one named entry of your secrets file"),
@@ -309,7 +313,7 @@ def build(report: dict[str, Any], name: str) -> Model:
             via = f"the {mk.library} library" if len(mk.library) <= 20 else "a library"
             lines = [f"through {via}", *lines][:2]
         if mk and (mk.login or mk.token):
-            said = "gets the login you gave this app" if mk.login else "gets a token from a server"
+            said = "gets the login you gave it" if mk.login else "gets a token from a server"
             lines = [*lines[:2], KEY + said]
         if host in code:  # (0.15) code from here runs in a room: a dotted orange arrow
             room, said = code[host]
@@ -679,7 +683,7 @@ def _entered_box(m: Model, cy: float, notes_end: float, bug_h: float, key: str):
     if m.entered_how:
         rows.append(("ns", "by " + " and ".join(m.entered_how[:2])))
     if m.entered_login:
-        rows.append(("pv", KEY + "gets the login you gave this app"))
+        rows.append(("pv", KEY + "gets the login you gave it"))
     app_bottom = cy + APP_H / 2 + (20 if m.holds_login else 0) + bug_h
     y0 = max(notes_end, app_bottom) + 24
     h = 20 + 17 * len(rows)
@@ -819,7 +823,7 @@ def narrow(m: Model) -> str:
                   "internet: Barkley can't tell.</span>"
                   + (f'<span class="ns2">by {e(" and ".join(m.entered_how[:2]))}</span>'
                      if m.entered_how else "")
-                  + (f'<span class="ns2 pv2">{_ic("key")}gets the login you gave this app</span>'
+                  + (f'<span class="ns2 pv2">{_ic("key")}gets the login you gave it</span>'
                      if m.entered_login else "") + "</div>")  # fmt: skip
     for text, room, _said in m.code_boxes:
         sites += (f'<div class="nsite maybe"><b>{e(text, 80)}</b><span class="ns2 co2">'
@@ -846,7 +850,7 @@ def legend(m: Model) -> str:
         "rooms: Barkley saw nothing more there."
     ]
     if m.holds_login:
-        bits.append("Purple: the login you gave this app, and where Barkley saw it go.")
+        bits.append("Purple: the login you gave this integration, and where Barkley saw it go.")
     if m.own:
         bits.append(
             "Thin dashed line: what it does in its own space, such as adding its own "
@@ -860,11 +864,11 @@ def legend(m: Model) -> str:
     owns = [m.sites[i][0] for _r, i, how in m.paths if how == "own"]
     if owns:
         bits.append(
-            "Dotted line: your data goes through the app to a site its own files link to"
-            + (", or one named like the app." if any(h in m.named for h in owns) else ".")
+            "Dotted line: your data goes through the project to a site its own files link to"
+            + (", or one named like the project." if any(h in m.named for h in owns) else ".")
         )
     if any(how == "bad" for *_x, how in m.paths):
-        bits.append("Red line: your data goes through the app to any other site.")
+        bits.append("Red line: your data goes through the project to any other site.")
     if m.code_paths or m.code_boxes:
         bits.append("Dotted orange arrow: code from outside that runs here.")
     if m.doors or m.bugs:

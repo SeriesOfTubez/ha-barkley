@@ -1,7 +1,8 @@
 # What gets checked and how the readings work
 
-Barkley scans exactly what the Marketplace would install: the version you ask for, else
-the newest release, else the default branch pinned to one commit.
+Barkley scans integrations and dashboard cards exactly as the Marketplace would install
+them: the version you ask for, else the newest release, else the default branch pinned
+to one commit.
 
 ## What gets checked
 
@@ -24,45 +25,45 @@ the newest release, else the default branch pinned to one commit.
 - **Published libraries** (integrations, since 0.15): a JavaScript file of 64 KB or more
   that is byte for byte a file of a well-known npm package (that version published at
   least 30 days ago, 10,000 downloads in the last week, no malware advisory) isn't read as
-  code. It's listed on the app's page as a library and checked for advisories like any
+  code. It's listed on the project's page as a library and checked for advisories like any
   dependency. Barkley asks jsDelivr by the file's SHA-256. Anything else, including no
   answer or a rate limit, means the file is read in full; skipping by folder or file name
   never happens. Off with [Published libraries](Options.md) on the Settings page.
 - **Addresses:** every host and IP in the shipped code, grouped as on your home network,
-  sites its files link to, sites named like the app, servers the developer runs,
+  sites its files link to, sites named like the project, servers the developer runs,
   analytics, other sites, or project and help links. "Sites its files link to" are the
-  ones the app's `manifest.json` or `package.json` links to, and the repository owner's
+  ones the project's `manifest.json` or `package.json` links to, and the repository owner's
   GitHub Pages site. On code hosting (GitHub, GitLab, Bitbucket, Codeberg, SourceForge) a
   site counts only when every address the code names there is under the repository
-  owner's path. "Sites named like the app" only share its name: an integration is often
+  owner's path. "Sites named like the project" only share its name: an integration is often
   named after the company whose service it uses, so Barkley doesn't say who runs them. A
-  site on a free app-hosting service (such as workers.dev or azurewebsites.net) is a
+  site on a free web-hosting service (such as workers.dev or azurewebsites.net) is a
   "server the developer runs" only when its address carries the repository owner's name
   or the repository's name; otherwise it's one of the other sites. Paste sites, request catchers,
   tunnels, chat webhooks with a built-in token and URLs with a hardcoded public IP are
   reported.
 - **Possible exfiltration:** reading secrets, auth data or other integrations'
-  credentials, plus a request from the code to a site the app doesn't account for (its
-  files don't link to it and it isn't named like the app), is a
+  credentials, plus a request from the code to a site the project doesn't account for (its
+  files don't link to it and it isn't named like the project), is a
   possible threat, even when the two are in different files. A site the code only names,
   such as a link in a message, doesn't count, unless some request's address couldn't be
   read. Another integration's saved data counts only for a field named like a login
   (password, token, key, secret and so on). Since 0.15 a site that only
   appears in a list of sign-in return addresses (OAuth) doesn't count: it must be a
   constant whose name says redirect or callback, its path must end in a callback or
-  redirect segment, and no file of the app may hand it to a call that sends or connects.
+  redirect segment, and no file of the project may hand it to a call that sends or connects.
   The site stays listed, with a line saying what Barkley found.
 - **Requests** (integrations and cards) **and environment variables** (integrations),
   since 0.15: how the code sends each request (the method, and the names of what goes
   into the body, the headers and the address; for a card, also the sites its map images
   come from), and which environment variables it reads and sets. Names only, never
-  values. These are facts for the app's page and aren't scored.
+  values. These are facts for the project's page and aren't scored.
 - **Code you can't read:** compiled `.pyc` files or native `.so` modules that Home
   Assistant's Python would run instead of, or without, readable source.
 - **Packed files** (since 0.15): long base64 or hex text, and compressed data, is
-  unpacked as data (at most 32 MB per app) and read like the app's own files. The page
+  unpacked as data (at most 32 MB per project) and read like the project's own files. The page
   says so, says what kind of code they hold, and says when the unpacked files change
-  another app's files. Recognized pictures, fonts and keys aren't treated as hidden code.
+  another integration's files. Recognized pictures, fonts and keys aren't treated as hidden code.
   Barkley has no checks for Lua code, so in packed Lua it only looks for web addresses.
 - **A card's login token:** sending it to Home Assistant itself is fine, and Barkley
   follows helpers, guards and Home Assistant's websocket to prove where it goes. Sent to
@@ -79,15 +80,15 @@ the newest release, else the default branch pinned to one commit.
 
 ## Kinds of items
 
-Every item a scan reports has a kind, and an app's page groups them:
+Every item a scan reports has a kind, and a project's page groups them:
 
 - **Threats**: signs of malicious behavior. Sending your data or logins out of your home
   (traced, or possible), addresses used to collect stolen data, known malware, code
   that decodes or downloads code and runs it, disguised code, and code you can't read
   (compiled files, native modules, the `<!--` trick, names built from pieces).
-- **What it can do**: powerful things the app is able to do, such as changing who can
-  log in, reading other apps' settings or running programs. Some apps need them. They
-  are also what an attacker would get if the app were ever taken over.
+- **What it can do**: powerful things the project is able to do, such as changing who can
+  log in, reading other integrations' settings or running programs. Some projects need them. They
+  are also what an attacker would get if the project were ever taken over.
 - **Known vulnerabilities in its libraries**: published security flaws in the code libraries it uses.
 - **How it's made**: release and dependency habits, usage reporting.
 - **What Barkley couldn't read**: code files the rules couldn't parse.
@@ -122,7 +123,7 @@ any critical sign makes it at least 7. A build tool known to be malware counts 2
 whatever its severity (Settings → Build tool known to be malware: 2, 2.5 or 3), so on its own it reads Possible, because it runs on the developer's machine rather than in your home.
 
 Neither reading counts anything in the developer's test scripts that Home Assistant
-never loads. The app's page lists them apart. When the app imports code by a name
+never loads. The project's page lists them apart. When the project imports code by a name
 Barkley can't follow, nothing is set aside.
 
 | Threat | The panel says |
@@ -131,7 +132,7 @@ Barkley can't follow, nothing is set aside.
 | above 0, under 7 | Possible · 🐕 Grrrrr · a possible sign of malicious behavior |
 | 7 to 10 | Found · 🚨 BORK BORK BORK · malicious behavior found |
 
-With no threat, the label says how much the app opens up:
+With no threat, the label says how much the project opens up:
 
 | Exposure | The panel says |
 |---|---|
@@ -140,7 +141,7 @@ With no threat, the label says how much the app opens up:
 | High (5 and up) | 🦮 Needs a leash · no signs of malicious behavior, high exposure |
 
 A threat always decides the label. A found threat puts one sentence at the top of the
-app's page, saying what the app does and to remove it. The list says how many apps show
+project's page, saying what the project does and to remove it. The list says how many projects show
 malicious behavior.
 
 ### Exposure
@@ -152,7 +153,7 @@ can already do everything in Home Assistant, so nothing else is counted.
 |---|---|
 | A page that opens without logging in to Home Assistant, in a file that checks a signed link or a login token | 0.25 |
 | A page that opens without logging in, with no such check that Barkley can confirm | 0.75 |
-| The app works with Home Assistant login tokens | 1.25 |
+| The integration works with Home Assistant login tokens | 1.25 |
 | A published vulnerability in one of its libraries | 1 (medium), 3 (high), 5 (critical) |
 | A card loads code from another site while it runs, and which version is picked while it runs | 5 |
 | A card loads one fixed version of code from another site | 2 |
@@ -162,7 +163,7 @@ can already do everything in Home Assistant, so nothing else is counted.
 - **Pages:** the strongest page counts in full and each further page a quarter.
 - **Tokens:** a token handed to another machine is exposed to anything that happens on that machine. Barkley
   can't tell yet who gets a token or how long it lasts. So it counts one token for a
-  user who isn't an administrator, lasting over a year, once per app. An app that only
+  user who isn't an administrator, lasting over a year, once per project. A project that only
   checks tokens sent to it isn't counted here.
 - **Library vulnerabilities:** each one counts, at the severity the scan gave it (see below).
 - **Code a card loads or takes from the address, and Lua an integration downloads:** the
@@ -172,7 +173,7 @@ can already do everything in Home Assistant, so nothing else is counted.
   Lua's standard libraries (so Lua can run programs) and gives Lua Python's `eval` and
   builtins. A runner that switches both off, guards attribute access and removes Lua's
   `os` and `io` isn't counted. The Exposure box names the site the code comes from and
-  says that the app relies on that site and on whoever publishes the code. That code can
+  says that the project relies on that site and on whoever publishes the code. That code can
   load more code of its own. Barkley never downloads it, so it hasn't checked any of it.
 
 Pages, tokens and library vulnerabilities are multiplied by where Home Assistant runs: 1 on a home network, 1.25 on a
@@ -185,48 +186,48 @@ and Lua an integration downloads, is added after that, unmultiplied, because whe
 | 2 to under 5 | Medium |
 | 5 to 10 | High |
 
-A found threat sets Exposure to 10, because the app itself sends your data out. The Exposure
-box on an app's page lists the reasons in words, and the pages with their addresses.
+A found threat sets Exposure to 10, because the project itself sends your data out. The Exposure
+box on a project's page lists the reasons in words, and the pages with their addresses.
 
-Ports the app listens on aren't counted yet. The page lists them under Where it connects.
+Ports the project listens on aren't counted yet. The page lists them under Where it connects.
 
 ### Why these numbers
 
 One critical sign of malicious behavior is enough for "found", and one high sign reads
 "possible". A repeat of the same rule counts a quarter, so one check that matches many
-times in a big file doesn't decide a reading on its own. For Exposure, an app with many
+times in a big file doesn't decide a reading on its own. For Exposure, a project with many
 login-free pages (an OAuth or webhook integration can have a dozen) isn't High from its
 pages alone.
 
 The exact values are a judgment call. They haven't yet been calibrated against a large
-set of known good and known bad apps; if that shows a problem the numbers will change in
+set of known good and known bad projects; if that shows a problem the numbers will change in
 a release that says so.
 
 ### What isn't scored
 
-Everything else is context and isn't scored. That covers what the app can do, what it touches, where it connects, how it sends
+Everything else is context and isn't scored. That covers what the project can do, what it touches, where it connects, how it sends
 requests, environment variables, where its code comes from, privacy notes, the
 developer's security habits, the developer's own words and anything from the AI.
 
 ### The old 0–100 number
 
-Until 0.15.1 the technical report (the raw JSON link at the foot of an app's page) and the
+Until 0.15.1 the technical report (the raw JSON link at the foot of a project's page) and the
 command line still showed the 0–100 number from before 0.15, called the capability score.
 It added up what the code uses into one number that didn't mean much either way, so
-0.15.1 takes it out. They show the readings and what the app touches instead: the seven
-parts of Home Assistant in the picture on an app's page, and whether the app reads or
+0.15.1 takes it out. They show the readings and what the project touches instead: the seven
+parts of Home Assistant in the picture on a project's page, and whether the project reads or
 changes each one. The JSON keeps the old number for one more release, under
 `deprecated`.
 
 ## Minor items
 
 Some items touch no password or login, change nothing, and usually have a plain reason:
-listing user accounts (names only), reading other apps' settings (their options, not
+listing user accounts (names only), reading other integrations' settings (their options, not
 their stored data), writing its own files in Home Assistant's `.storage` folder, a
 vulnerability in a build tool that never ships in a card, installing its own declared libraries, and
 usage reporting that is disclosed or optional.
 
-By default they are hidden. An app's page says how many it left out, with a link to
+By default they are hidden. A project's page says how many it left out, with a link to
 show them. **Settings → Minor items → Show** always shows them. They never change the
 readings.
 
@@ -251,7 +252,7 @@ the internet also changes what a sniff finds, and a stored scan keeps the choice
 made with, so sniff again after changing to or from it. Data leaving your home and other
 signs of malicious behavior count the same in all three.
 
-A known vulnerability in one of an app's libraries depends on this, because a flaw an
+A known vulnerability in one of a project's libraries depends on this, because a flaw an
 attacker can't reach is a smaller risk:
 
 - **A home, shared or work network:** at most medium. An item rated higher says so, and

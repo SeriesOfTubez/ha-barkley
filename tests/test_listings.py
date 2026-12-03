@@ -20,7 +20,7 @@ def test_the_list_is_read_and_shown_as_the_marketplaces_word(tmp_path):
     assert li.get("acme/old") == {"type": "removed", "reason": "Repository is archived"}
     assert li.get("not a repo") is None and li.get("acme/fine") is None
     note = listings.note_html(li.get("acme/bad"))
-    assert "removed this app as critical" in note and "<b>known</b>" not in note
+    assert "removed this project as critical" in note and "<b>known</b>" not in note
     assert listings.chip(li.get("acme/old")) == ("", "Removed from the Marketplace")
     card = ui.Card("acme/bad", "Bad", "card", "v1", None, None, None,
                    listing=li.get("acme/bad"))  # fmt: skip

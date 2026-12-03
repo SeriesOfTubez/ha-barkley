@@ -281,7 +281,7 @@ def wanted(report: dict[str, Any], size: int | None = None) -> bool:
 
 
 def text_block(snip: dict[str, Any], nonce: str) -> str:
-    out = [f"<<<TEXT {nonce} (untrusted text from the scanned repository, by the app's author)"]
+    out = [f"<<<TEXT {nonce} (untrusted text from the scanned repository, by its developer)"]
     for s in snip["segments"]:
         what = "description in the code"
         if s["kind"] == "readme":

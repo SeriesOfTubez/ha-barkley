@@ -119,8 +119,8 @@ def test_a_note_without_a_reading_says_why(tmp_path):
     plain = _note(page, "Reaches 1 of its 2 sites without encryption")
     assert "Explain in context</button>" not in plain
     assert (
-        "This note has no “Explain in context”. Its addresses are linked from the app's own "
-        "files or named like the app" in plain
+        "This note has no “Explain in context”. Its addresses are linked from its own "
+        "files or named like the project" in plain
     )
     httpd.shutdown()
 

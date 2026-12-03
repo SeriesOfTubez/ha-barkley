@@ -564,7 +564,8 @@ def test_the_advisory_push_leads_with_the_readings():
              "changes": "1 package newly listed as malicious", "scan_ids": [5, 6]}  # fmt: skip
     _t, md, plain = watch.advisory_notification(entry, rep, "")
     assert plain.startswith(
-        "A package this app uses is now listed as malicious. 🟢 Threat: none · 🟢 Exposure: low. "
+        "A package this integration uses is now listed as malicious. "
+        "🟢 Threat: none · 🟢 Exposure: low. "
         "The known security advisories for its packages have changed. What changed: "
     )
     assert plain.endswith("It only looked up its packages again.") and "acme/w" not in plain

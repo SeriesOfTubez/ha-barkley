@@ -691,6 +691,14 @@ def page(title: str, body: str, refresh: int = 0, base: str = "", refresh_url: s
 
 
 KIND = {"integration": "Integration", "plugin": "Dashboard card", "card": "Dashboard card"}
+
+
+def noun(kind: object) -> str:
+    """(0.15.1) What a project is called in a sentence: "card" or "integration". In Home
+    Assistant an "app" is an add-on, so a page never calls an integration or a card that."""
+    return "card" if kind in ("plugin", "card") else "integration"
+
+
 _SOURCE = {
     "release_asset": "the exact release zip the Marketplace installs",
     "tag_source": "the tagged source the Marketplace installs",
@@ -931,7 +939,7 @@ def ports_sentence(pts: list[Port]) -> str:
     dirs = {p.direction for p in pts}
     if dirs == {"out"}:
         return (f"It connects out to {port_phrase(pts)} on another machine. That machine's "
-                "address isn't in the code: it comes from the app's settings or from another "
+                "address isn't in the code: it comes from its settings or from another "
                 "server.")  # fmt: skip
     if dirs == {"in"}:
         return f"It listens on {port_phrase(pts)}."
@@ -1197,7 +1205,7 @@ def render_grid(base: str, cards: list[Card], v: View | None = None, lead: str =
         return f'<a class="sum{on}"{style}{cur} href="{base}/?{v.qs(f=k, pg=1)}">{inner}</a>'
 
     ups = counts["updates"]
-    summary = [item("all", "apps installed from the Marketplace")]
+    summary = [item("all", "integrations and cards installed from the Marketplace")]
     if counts["look"]:
         summary.append(item("look", "need a look" if counts["look"] != 1 else "needs a look",
                             "yellow"))  # fmt: skip
@@ -1239,7 +1247,7 @@ def render_grid(base: str, cards: list[Card], v: View | None = None, lead: str =
         body = '<p class="muted">Nothing here.</p>'
     elif v.view == "table":
         body = (
-            '<div class="box tablebox"><table class="apps"><tr><th>Readings</th><th>App</th>'
+            '<div class="box tablebox"><table class="apps"><tr><th>Readings</th><th>Name</th>'
             "<th>Notes</th><th></th></tr>"
             + "".join(card_row(base, c) for c in window)
             + "</table></div>"
@@ -1332,7 +1340,9 @@ def patch_html(patch: Any) -> str:
         text += f" (<code>{e(obj, 200)}</code>)"
     text += "."
     if patch.get("replacement"):
-        text += f" The replacement is this app's <code>{e(patch['replacement'], 100)}</code>"
+        text += (
+            f" The replacement is this integration's <code>{e(patch['replacement'], 100)}</code>"
+        )
         at = patch.get("replacement_at")
         if isinstance(at, list) and len(at) == 2:
             text += f", defined at <code>{e(at[0], 200)}:{int(at[1])}</code>"
@@ -1397,7 +1407,7 @@ def compare_html(patch: dict[str, Any]) -> str:
             + (
                 f"<details><summary>Show the comparison</summary>{diff_html(cmp)}"
                 '<p class="tech">Left number: the line in Home Assistant\'s file. Right number: '
-                "the line in the app's file. Red lines with − are only in the original, green "
+                "the line in the integration's file. Red lines with − are only in the original, green "
                 f"lines with + only in the replacement.{cut} A line that is only wrapped "
                 "differently counts as removed and added.</p></details>"
                 if added or removed
@@ -1627,7 +1637,7 @@ def dependency_line(d: dict[str, Any]) -> str:
             stale += " and a fix may never come"
         parts.append(f"<b>{stale}</b>")
     if d.get("direct") is True:
-        parts.append("the app lists it itself")
+        parts.append("listed directly")
     elif d.get("direct") is False:
         parts.append("another library brings it in")
     return f"{name}: " + " · ".join(parts)
@@ -1689,13 +1699,13 @@ def more_note(snip: dict[str, Any], missing: dict[str, Any] | None) -> str:
         return ""  # cards and non-Python files: never offered
     if missing is None:
         return (
-            " If the AI asks to see more, Barkley adds up to 150 more lines of this app's code "
+            " If the AI asks to see more, Barkley adds up to 150 more lines of this integration's code "
             "and asks again. The AI can only pick those lines by name, from a list Barkley "
             "offers. Your one click covers both rounds."
         )
     if missing.get("why") == "too big":
         return (
-            " Barkley keeps no copy of this app's Python because it's too big (over 1 MB "
+            " Barkley keeps no copy of this integration's Python because it's too big (over 1 MB "
             "compressed, or more than 3,000 files). So the AI can't ask to see more than these "
             "lines."
         )
@@ -1719,8 +1729,8 @@ def also_note(cmp: dict[str, Any] | None, doc: dict[str, Any] | None) -> str:
     if doc:
         n = len(doc.get("code") or [])
         bits.append(
-            f"the first {n} line{'' if n == 1 else 's'} of the app's "
-            f"<code>{e(doc.get('file'), 40)}</code>, marked as the author's own description of the app"
+            f"the first {n} line{'' if n == 1 else 's'} of its "
+            f"<code>{e(doc.get('file'), 40)}</code>, marked as the developer's own description"
         )
     return f"Barkley also sends {' and '.join(bits)}." if bits else ""
 
@@ -1814,7 +1824,7 @@ def deep_html(
             + f'<a class="small" href="{to}">see the {_these(lines, False)} it would send</a>'
         )
         body = (
-            f'<p class="small">Explain in context sends {_these(lines)} of the app\'s own '
+            f'<p class="small">Explain in context sends {_these(lines)} of its own '
             f"code to the AI set up as <code>{e(entity, 120)}</code>. The code is public on "
             "GitHub, and no Home Assistant data is sent. Nothing is sent until you click."
             f"{more}</p>"
@@ -1876,7 +1886,7 @@ def deep_html(
                 f'<p class="opinion">{_ai_text(opinion["text"], 400)}'
                 f"{_cite(opinion.get('cites') or [])}</p>"
                 "<p class=\"tech\">This is the AI's opinion. It isn't one of Barkley's checks. "
-                "The app's author wrote both the README and the code. Code that matches the "
+                "The developer wrote both the README and the code. Code that matches the "
                 "README does what the author says, but that doesn't make it safe. What Barkley "
                 "flagged and the readings stay the same.</p>"
             )
@@ -1972,7 +1982,7 @@ def note_reading(note: privacy.Note, inline: DeepFn) -> str:
         return f'<div class="noteai">{lead}{body}</div>'
     if note.classes and all(c == "declared" for c in note.classes):
         why = (
-            ". Its addresses are linked from the app's own files or named like the app, and "
+            ". Its addresses are linked from its own files or named like the project, and "
             "Barkley only offers a reading for addresses that aren't"
         )
     else:
@@ -2013,9 +2023,9 @@ def privacy_html(notes: list[privacy.Note], inline: DeepFn | None = None) -> str
 # --- what an update changes, in plain words ------------------------------------------------------
 
 _HOST_CLASS_WORDS = {
-    "declared": "linked from the app's own files or named like the app",
-    "undeclared": "not linked from the app's own files",
-    "developer_hosted": "on a free app-hosting service",
+    "declared": "linked from its own files or named like the project",
+    "undeclared": "not linked from its own files",
+    "developer_hosted": "on a free web-hosting service",
     "analytics": "an analytics or crash-report service",
     "exfil_service": "a data-collection site",
     "messaging": "a messaging service",
@@ -2211,10 +2221,10 @@ ZONES = [
     ("home", "home", "Your home network", "Addresses on your own network"),
     ("own", "cloud", "Sites its files link to",
      "Its manifest or package.json links to them, or they're under the developer's GitHub name"),
-    ("named", "cloud", "Sites named like the app",
-     "Their address contains the app's name. Barkley can't tell who runs them"),
+    ("named", "cloud", "Sites named like the project",
+     "Their address contains the project's name. Barkley can't tell who runs them"),
     ("dev", "wrench", "Servers the developer runs",
-     "On free app-hosting services, with the developer's GitHub name or the repo's name in "
+     "On free web-hosting services, with the developer's GitHub name or the repo's name in "
      "the address"),
     ("ana", "chart", "Analytics and crash reports", "Services that collect usage or errors"),
     ("other", "globe", "Other sites", "Not linked from its manifest or package.json"),
@@ -2297,10 +2307,10 @@ def request_line(shape: dict[str, Any], here: bool = True, parts: bool = False) 
             out.append(text)
     via = shape.get("via")
     if isinstance(via, str) and via:  # (0.15) read at a call of the app's own wrapper
-        out.insert(1, f"It goes through the app's own function <code>{e(via, 60)}</code>.")
+        out.insert(1, f"It goes through the developer's own function <code>{e(via, 60)}</code>.")
     by = shape.get("body_by")
     if isinstance(by, str) and by:
-        out.append(f"The body is built by the app's function <code>{e(by, 60)}</code>.")
+        out.append(f"The body is built by the developer's function <code>{e(by, 60)}</code>.")
     addr = shape.get("address")
     if isinstance(addr, list) and addr:
         out.append(f"Into the address itself it puts {_names(addr)}." if here else
@@ -2332,7 +2342,7 @@ def _requests_spans(shapes: Any, elsewhere: bool = False) -> str:
         return ""
     shapes = [x for x in shapes or [] if isinstance(x, dict)]
     if not shapes:
-        more = (" The app also sends requests whose address it works out while it runs, so it "
+        more = (" The code also sends requests whose address it works out while it runs, so it "
                 "may still reach it." if elsewhere else
                 " The code may only mention it, for example as a link.")  # fmt: skip
         return f'<span class="u">Barkley saw no request in the code that names this address.{more}</span>'
@@ -2442,7 +2452,7 @@ def requests_elsewhere_html(report: dict[str, Any]) -> str:
     return (
         f'<div class="zone"><h3>{icon("plug")} Requests to addresses it works out while it runs</h3>'
         f'<div class="zs">{_count(total, "request goes", "requests go")} to an address the code '
-        f"only works out while the app runs ({e(kinds)}), "
+        f"only works out while it runs ({e(kinds)}), "
         + (
             "for example one it builds from another site's answer or from the card's settings"
             if isinstance(r, dict) and r.get("code") == "card"
@@ -2495,8 +2505,8 @@ _CODE_LOAD = {
     "card-remote-script": "Loads code from here that runs in your dashboard, with your login. "
     "Which version it gets is decided when it loads.",
     "card-remote-pinned": "Loads a fixed version of code from here that runs in your dashboard.",
-    "lua-site": "Sends Lua code that the app runs in Home Assistant.",
-    "lua-answer": "Its answer gives the address of Lua code that the app runs in Home Assistant.",
+    "lua-site": "Sends Lua code that the integration runs in Home Assistant.",
+    "lua-answer": "Its answer gives the address of Lua code that the integration runs in Home Assistant.",
 }
 
 
@@ -2740,14 +2750,14 @@ def zones_html(
         out.append(
             f'<div class="zone"><h3>{icon("plug")} Connections whose address isn\'t in the code</h3>'
             '<div class="zs">The code sets these ports, but the server\'s address comes from '
-            "setup or from another server while the app runs. So Barkley can't tie them to any "
+            "setup or from another server while it runs. So Barkley can't tie them to any "
             f"site listed here.</div>{_zone_list(items)}</div>"
         )
     if libs_only:
         out.append(
             f'<div class="zone"><h3>{icon("globe")} Sites a library connects to</h3>'
-            '<div class="zs">The app hands these to a library, which makes the requests. The '
-            f"app's own code doesn't name them.</div>{_zone_list(libs_only)}</div>"
+            '<div class="zs">The integration hands these to a library, which makes the requests. The '
+            f"integration's own code doesn't name them.</div>{_zone_list(libs_only)}</div>"
         )
     if extra:
         out.append(
@@ -2901,7 +2911,7 @@ def hygiene_html(report: dict[str, Any]) -> str:
         '<section class="box" id="habits"><h2>The developer\'s security habits</h2>'
         + star
         + '<p class="sub">This is what the '
-        "app's own repository shows about how it's kept safe. It never changes "
+        "project's own repository shows about how it's kept safe. It never changes "
         "the readings. GitHub keeps scan alerts private, so Barkley reads public signs instead.</p>"
         '<ul class="plain marks">' + "".join(f"<li>{x}</li>" for x in li) + "</ul></section>"
     )
@@ -3043,18 +3053,18 @@ def environment_html(report: dict[str, Any]) -> str:
 
     li = []
     for d in [x for x in env.get("reads") or [] if isinstance(x, dict)]:
-        own = " The app sets this one itself." if d.get("own") else ""
+        own = " It sets this one itself." if d.get("own") else ""
         li.append(f"Reads <code>{e(d.get('name'), 80)}</code>.{own}{at(d)}")
     for d in [x for x in env.get("writes") or [] if isinstance(x, dict)]:
         li.append(f"Sets or removes <code>{e(d.get('name'), 80)}</code>.{at(d)}")
     n = env.get("unnamed_reads")
     if isinstance(n, int) and n > 0:
         li.append(f"Reads {'one' if n == 1 else n} more whose name{'s are' if n != 1 else ' is'} "
-                  "put together while the app runs.")  # fmt: skip
+                  "put together while it runs.")  # fmt: skip
     n = env.get("unnamed_writes")
     if isinstance(n, int) and n > 0:
         li.append(f"Sets {'one' if n == 1 else n} more whose name{'s are' if n != 1 else ' is'} "
-                  "put together while the app runs.")  # fmt: skip
+                  "put together while it runs.")  # fmt: skip
     whole = env.get("whole") if isinstance(env.get("whole"), dict) else {}
     nw = whole.get("count") if isinstance(whole.get("count"), int) else 0
     where = _places(whole)
@@ -3078,7 +3088,7 @@ def environment_html(report: dict[str, Any]) -> str:
         if not isinstance(env.get("reads"), list) or not isinstance(env.get("writes"), list):
             return ""
         return ('<section class="box"><h2>Environment variables it uses</h2><p>'
-                f'{icon("check", 14, "ok")} This app neither reads nor sets any environment '
+                f'{icon("check", 14, "ok")} This integration neither reads nor sets any environment '
                 "variables.</p></section>")  # fmt: skip
     items = [f'<li><span class="u">{x}</span></li>' for x in li]
     return (
@@ -3410,23 +3420,23 @@ def _supply_packages(report: dict[str, Any]) -> str:
             ha = e(report.get("ha_version") or "", 20)
             rest = n - direct
             text = (f"Home Assistant installs {_count(n, 'Python package', 'Python packages')} "
-                    "for this app. "
-                    + ("The app asks for all of them itself." if not rest else
-                       f"The app asks for {'one' if direct == 1 else direct} of them itself, and "
+                    "for this integration. "
+                    + ("It asks for all of them itself." if not rest else
+                       f"It asks for {'one' if direct == 1 else direct} of them itself, and "
                        f"the other {'one comes' if rest == 1 else f'{rest} come'} along with "
                        f"{'it' if direct == 1 else 'those'}.")
                     + (f" Home Assistant{' ' + ha if ha else ''} already ships "
                        f"{'all of them' if shipped == n else f'{shipped} of them'} at the same "
                        "version." if shipped else ""))  # fmt: skip
         else:  # a scan that couldn't work out the full list (offline)
-            text = (f"The app asks for {_count(n, 'Python package', 'Python packages')}. "
+            text = (f"It asks for {_count(n, 'Python package', 'Python packages')}. "
                     "Barkley didn't work out what those bring along in this scan.")  # fmt: skip
         items = []
         for name, a, m in py[:PACKAGES_LISTED]:
             facts = [str(a["version"])] if a.get("version") else []
             if a.get("requirement") and not a.get("version"):
                 facts.append(str(a["requirement"]))
-            facts.append("the app asks for it" if a.get("direct") else "comes along")
+            facts.append("asked for directly" if a.get("direct") else "comes along")
             if a.get("ha_provided"):
                 facts.append("Home Assistant already ships it")
             facts += behind("pypi", name)
@@ -3569,7 +3579,7 @@ def _supply_runtime(report: dict[str, Any]) -> str:
     if not by and not lua:
         kind = str((report.get("target") or {}).get("kind"))
         what = ("that loads code from a website while the card runs" if kind in ("plugin", "card")
-                else "that installs packages while the app runs")  # fmt: skip
+                else "that installs packages while the integration runs")  # fmt: skip
         who = ("Barkley found" if report.get("complete", True)
                else "In the part Barkley could check, it found")  # fmt: skip
         return f'{head}<p class="sub">{who} nothing {what}.</p>'
@@ -3847,7 +3857,7 @@ def _in_short_plain(report: dict[str, Any]) -> str:
     # (0.15) only the sites its own files link to, never a site that just shares its name
     own = sum(1 for h in net if h.zone == "own")
     n = len(net)
-    linked = "linked from the app's own files or GitHub."
+    linked = "linked from its own files or GitHub."
     if not n:
         out.append("Its code mentions no websites.")
     elif own == n:
@@ -3926,8 +3936,8 @@ KIND_TITLES = {
 KIND_BLURBS = {
     kinds.THREAT: "Signs of malicious behavior. For example, sending your data or logins out "
     "of your home, hidden or disguised code, or known malware.",
-    kinds.CAPABILITY: "Powerful things the app can do. Some apps need them. They are also what "
-    "an attacker would get if this app were ever taken over.",
+    kinds.CAPABILITY: "Powerful things it can do. Some integrations and cards need them. They "
+    "are also what an attacker would get if it were ever taken over.",
     kinds.VULNERABILITY: "Published security flaws in the code libraries it uses.",
     kinds.PRACTICE: "How the developer works and how the release was built.",
     kinds.COVERAGE: "Barkley couldn't check these parts of the code.",
@@ -4140,17 +4150,18 @@ def readings_dials(r: dict[str, Any]) -> str:
             + "</div>")  # fmt: skip
 
 
-def threat_banner(r: dict[str, Any] | None, many: int = 0) -> str:
-    """The one sentence for a found threat. `many`: on the installed list, how many apps."""
+def threat_banner(r: dict[str, Any] | None, many: int = 0, kind: str = "") -> str:
+    """The one sentence for a found threat. `many`: on the installed list, how many projects.
+    `kind`: the scanned project's kind, so the sentence says integration or card."""
     if not r and not many:
         return ""
     if many:
-        return (f'<div class="banner threat"><b>🚨 {_plural(many, "app")} '
+        return (f'<div class="banner threat"><b>🚨 {_plural(many, "project")} '
                 f"{'shows' if many == 1 else 'show'} malicious behavior. Remove "
                 f"{'it' if many == 1 else 'them'}.</b></div>")  # fmt: skip
     if (r or {}).get("threat_level") != "found":
         return ""
-    return (f'<div class="banner threat"><b>🚨 This app {e(r.get("threat_reason"), 200)}. '
+    return (f'<div class="banner threat"><b>🚨 This {noun(kind)} {e(r.get("threat_reason"), 200)}. '
             "Don't install it.</b><span class=small>If it's installed, remove it. Then log out "
             "of Home Assistant everywhere and change the passwords it could reach.</span></div>")  # fmt: skip
 
@@ -4278,8 +4289,8 @@ def said_box(says: list[dict[str, Any]], failed: str = "") -> str:
     # (his yes 2026-11-24) part of In short: it describes the app, after an AI request
     return (
         f'<div class="aibox said"><div class="small"><b>The developer\'s description</b> '
-        f'{src_tag("ai", "", "AI inferred")}</div><p class="sub">Your AI read parts of the '
-        "app's README and the descriptions in its code, and summed up what they say. The "
+        f'{src_tag("ai", "", "AI inferred")}</div><p class="sub">Your AI read parts of its '
+        "README and the descriptions in its code, and summed up what they say. The "
         "developer wrote those lines. Barkley checked that each numbered line exists and "
         "holds these words, not that they are true. Nothing here changes the readings.</p>"
         f"{body}</div>"
@@ -4379,14 +4390,14 @@ def disclosure_html(report: dict[str, Any], dev_ok: bool = True) -> str:
             "version 1 of the spec</a>")  # fmt: skip
     head = ('<section class="box"><h2>What the developer\'s disclosure.yaml says</h2>'
             '<p class="sub">The repository has a <code>disclosure.yaml</code>: the developer\'s '
-            "own account of what the app connects to and handles. Barkley shows it beside "
+            "own account of what it connects to and handles. Barkley shows it beside "
             "what the scan found. It never changes the readings.</p>")  # fmt: skip
     if c.state == "ignored":
         items = "".join(f"<li>{e(p, 200)}</li>" for p in c.problems)
         return (f"{head}<p>Barkley didn't use it, because it doesn't follow {spec}:</p>"
                 f'<ul class="plain">{items}</ul></section>')  # fmt: skip
     if not dev_ok:
-        return (f"{head}<p class=\"muted\">Barkley found a threat in this app, so it doesn't "
+        return (f"{head}<p class=\"muted\">Barkley found a threat, so it doesn't "
                 "show the developer's words on this page.</p></section>")  # fmt: skip
     out = [head]
     bits = []
@@ -4480,7 +4491,7 @@ def login_free_pages(report: dict[str, Any]) -> str:
         else:
             name = f"<code>{e(m[1])}</code>" if m else "A page"
             if page == "":
-                check += " · its address is built while the app runs"
+                check += " · its address is built while it runs"
         said = f.get("page_note")  # (0.15) the view class's docstring: the developer's words
         note = (f'<span class="u">{src_tag("dev")} {e(said, 300)}</span>'
                 if isinstance(said, str) and said and notes_allowed(report, f) else "")  # fmt: skip
@@ -4566,7 +4577,7 @@ def render_app(
     )
     notes = f"{foot_notes}{cache_text(report)}{test_scripts_html(report)}"
     head = (
-        f'<p class="crumb"><a href="{base}/">{icon("back")} All apps</a></p>'
+        f'<p class="crumb"><a href="{base}/">{icon("back")} All integrations and cards</a></p>'
         f'<section class="box dhead rdhead">'
         f'<div class="dtop"><div class="dname"><div class="dtitle"><h1>{e(title, 80)}</h1>'
         f"{name_chips(report)}</div>"
@@ -4585,7 +4596,11 @@ def render_app(
     parts = [f'<div class="stack">{head}{update}</div>' if update else head]
     # a found threat's one sentence goes right under "All apps"; the reasons for the
     # readings follow the head (the capability score: the technical report)
-    parts[0] = parts[0].replace("</p>", "</p>" + threat_banner(rd), 1)
+    parts[0] = parts[0].replace(
+        "</p>",
+        "</p>" + threat_banner(rd, kind=str((report.get("target") or {}).get("kind") or "")),
+        1,
+    )
     if full:
         parts[0] = parts[0].replace(
             "</p>", f' <a class="phone hidedet" href="{base}/scan/{sid}">Hide details</a></p>', 1
@@ -4597,7 +4612,7 @@ def render_app(
     if missing:
         parts.append(
             '<div class="banner warn"><b>Part of the check didn\'t finish</b>, so '
-            + "Barkley can't speak for every part of the app. What didn't finish:"
+            + "Barkley can't speak for every part of the project. What didn't finish:"
             + "<ul class=plain>"
             + "".join(_missing_html(a) for a in missing)
             + "</ul></div>"
@@ -4764,7 +4779,7 @@ def render_app(
         f'<section class="box"><h2>Where it connects{" " + src_tag("scan")}</h2>'
         + (
             '<p class="sub">These are the sites Barkley read a request to in the code, the '
-            "ports it uses, and requests whose address the app works out while it runs. Web "
+            "ports it uses, and requests whose address the code works out while it runs. Web "
             "addresses are cut off at the <code>?</code>, because what comes after it can hold "
             f"keys.{requests_note(report)}</p>"
             if split else
@@ -4785,7 +4800,7 @@ def render_app(
         parts.append(
             f'<section class="box"><h2>Other addresses in its code {src_tag("scan")}</h2>'
             '<p class="sub">The code mentions these, but Barkley saw no request that names '
-            "them. Many are only links, such as a help page or a donation page. If the app "
+            "them. Many are only links, such as a help page or a donation page. If the code "
             "sends requests to addresses it works out while it runs, it may still reach one "
             f"of them.</p>{other}</section>"
         )
@@ -4819,7 +4834,7 @@ def render_app(
         if every:
             names.insert(0, f"What Barkley found ({len(rest)})")
         parts.append(
-            '<section class="box phone"><h2>More about this app</h2>'
+            f'<section class="box phone"><h2>More about this {noun((report.get("target") or {}).get("kind"))}</h2>'
             f'<p class="muted small">{e(" · ".join(n.strip() for n in names), 600)}</p>'
             f'<p class="mt2"><a href="{base}/scan/{sid}?all=1#{"found" if n_hidden else "more"}">'
             "Show details</a></p></section>"

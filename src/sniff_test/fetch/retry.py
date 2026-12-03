@@ -79,7 +79,7 @@ _NEXT = {
     "network": "This is usually temporary: sniff it again later.",
     "server": "This is usually temporary: sniff it again later.",
     "busy": "Sniff it again in a while.",
-    "not_found": "If it keeps happening, the app asks for a version that's gone; only its "
+    "not_found": "If it keeps happening, the project asks for a version that's gone; only its "
     "developer can fix that.",
     "checksum": "Sniff it again later. If it keeps happening, the file on the registry may "
     "have been changed after it was published.",

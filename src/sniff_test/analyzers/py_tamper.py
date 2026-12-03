@@ -135,7 +135,7 @@ def _patched_objects(tree: ast.AST) -> list[tuple[ast.AST, ast.expr]]:
 # (0.15, #32) Added to a patch the same function undoes.
 PUT_BACK = (
     "The same function puts the original back afterwards. Until it does, the change "
-    "applies to all of Home Assistant, not just this app."
+    "applies to all of Home Assistant, not just this integration."
 )
 
 

@@ -68,7 +68,7 @@ def test_lua_sites_say_what_they_send() -> None:
     run = {"file": "rt.py", "line": 5, "source": "downloaded",
            "from": [{"kind": "site", "detail": "lua.example.invalid"}]}  # fmt: skip
     rep["lua"] = {"runtimes": [], "runs": [run]}
-    assert "Sends Lua code that the app runs" in ui.zones_html(rep, part="connects")
+    assert "Sends Lua code that the integration runs" in ui.zones_html(rep, part="connects")
     run["from"] = [{"kind": "answer", "detail": "url", "site": "api.example.invalid"}]
     html = ui.zones_html(rep, part="connects")
     assert "Its answer gives the address of Lua code" in html

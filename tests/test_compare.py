@@ -407,12 +407,12 @@ GOOD = ("The README says it shows a thumbnail for each recording (README.md:3), 
         (GOOD + " That is expected behaviour.", "README opinion gives a verdict"),
         (GOOD + " It is a false positive.", "README opinion gives a verdict"),
         ("The README describes thumbnails (README.md:3).",
-         "README opinion cites no line of the app's code"),
+         "README opinion cites no line of its code"),
         ("The code adds `url` (__init__.py:30).", "README opinion cites no README line"),
         ("The README (README.md:2) matches `url` (__init__.py:30).",
          "README opinion cites no README line"),  # a blank line
         (f"The README (README.md:3) matches the original ({HA_PATH}:18).",
-         "README opinion cites no line of the app's code"),
+         "README opinion cites no line of its code"),
         ("The README (README.md:3) matches `requests.post` (__init__.py:30).",
          "README opinion names code that isn't on the cited lines"),
         ("The README (README.md:300) matches `url` (__init__.py:30).",
@@ -473,10 +473,10 @@ def test_the_page_shows_the_comparison_and_the_sheet_the_labelled_opinion(tmp_pa
     assert '<span class="del">   18       - ' in page and '<span class="add">         30 + ' in page
     assert "Compared by Barkley, not by AI." in page
     assert "The rest of the replacement" in page
-    assert "While it runs, the app replaces _files of VodSource" in page
+    assert "While it runs, the integration replaces _files of VodSource" in page
     assert "grab passwords" not in page  # the general text gave way to the specific one
     assert "Barkley also sends its comparison with the original in Home Assistant 2026.11.1" in page
-    assert "the first 9 lines of the app's <code>README.md</code>" in page
+    assert "the first 9 lines of its <code>README.md</code>" in page
     assert "The AI's opinion" not in page and not calls
     assert _click(base, sid)[0] == 303
     _wait(httpd, sid)

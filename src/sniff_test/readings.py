@@ -119,7 +119,7 @@ _THREAT_PHRASE = {
     "ha-exfil-taint": "sends your Home Assistant data out of your home",
     "card-token-exfil": "may send your login token to another site",
     "possible-exfil": (
-        "may send other apps' passwords or your secrets to sites that aren't the app's own"
+        "may send other integrations' passwords or your secrets to sites that aren't its own"
     ),
     "endpoint-exfil-host": "sends data to a site used for collecting data",
     "dep-malicious": "includes a package known to be malware",
@@ -360,7 +360,7 @@ def compute(
                        "address. Anyone who gets you to open a link to your dashboard can "
                        "run code there, with your login.")  # fmt: skip
     # (0.15, his wording 2026-11-24) what the app relies on: the site and the publisher
-    subject = "card" if str((report.get("target") or {}).get("kind")) == "plugin" else "app"
+    subject = "card" if str((report.get("target") or {}).get("kind")) == "plugin" else "integration"
     if loose:
         where_from = _from(_code_hosts(findings, "card-remote-script"))
         reasons.append(f"It loads unpinned code from {where_from} while it runs. Which "

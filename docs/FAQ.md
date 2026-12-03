@@ -1,24 +1,24 @@
 # FAQ
 
-**Does Good Boy mean an app is safe?**
+**Does Good Boy mean an integration or card is safe?**
 No. It means Barkley's checks found no signs of malicious behavior and little that the
-app opens up (low Exposure). Barkley doesn't replace reading the code yourself.
+project opens up (low Exposure). Barkley doesn't replace reading the code yourself.
 
 **Where did the 0–100 score go?**
-Since 0.15 each app has two readings instead: Threat (signs of malicious behavior) and
+Since 0.15 each project has two readings instead: Threat (signs of malicious behavior) and
 Exposure (what it opens up to someone who isn't an administrator). Everything else is
 listed as context and isn't scored. Since 0.15.1 the technical report and the command
-line don't show it either: they list what the app touches. See
+line don't show it either: they list what the project touches. See
 [What gets checked and how the readings work](Checks-and-scoring.md).
 
 **Where are Accept, Mark reviewed, Malware check only and Addresses you trust?**
 Removed in 0.15. With the two readings they no longer changed anything. If you think
 Barkley got something wrong, use Report a false positive under the item.
 
-**Why can an app that can do a lot read Good Boy?**
+**Why can a project that can do a lot read Good Boy?**
 A custom integration runs unsandboxed inside Home Assistant, so what its code openly uses
 says little about whether it means harm. Threat counts only signs of malicious behavior.
-What the app can do is still listed on its page, under "What Barkley found". Only the
+What the project can do is still listed on its page, under "What Barkley found". Only the
 items marked Exposure change a reading.
 
 **Does Barkley block or remove anything?**
@@ -47,7 +47,7 @@ record of who published it), the OSV advisory database through osv-scanner, and 
 registry (the newest release
 of a vulnerable card package). For a library an integration hands the login you gave
 it to, it downloads that library's published package from PyPI's file host and reads
-it as text. Once a day the panel reads the Marketplace's list of removed apps
+it as text. Once a day the panel reads the Marketplace's list of removed projects
 (`data-v2.hacs.xyz`). Standalone, once a day, it asks GitHub for Barkley's own latest
 release (Settings → New Barkley versions). With Published libraries on (the default), it also sends
 jsDelivr the SHA-256 of an integration's larger JavaScript files and asks npm about the
@@ -60,7 +60,7 @@ you click an AI button. No address found in a scan is ever sent to a lookup serv
 No. It has no access to the configuration folder. See
 [Permissions and how Barkley is secured](Permissions-and-security.md).
 
-**Why did an app's readings change when its code didn't?**
+**Why did a project's readings change when its code didn't?**
 A new advisory was published for one of its packages (see
 [Advisory re-checks](Advisory-re-checks.md)), you changed "Where Home Assistant runs" on the
 Settings page (or "Build tool known to be malware"), or Barkley was updated and its

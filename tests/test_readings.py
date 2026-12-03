@@ -205,12 +205,12 @@ def test_the_list_shows_the_readings_in_the_score_s_place(tmp_path):
 
 def test_a_found_threat_gets_the_banner():
     r = readings.compute(rep(f("card-token-exfil", "critical", "c.js"))).to_dict()
-    out = ui.threat_banner(r)
+    out = ui.threat_banner(r, kind="plugin")
     assert (
-        "This app may send your login token to another site. Don&#x27;t install it." in out
-        or "This app may send your login token to another site. Don't install it." in out
+        "This card may send your login token to another site. Don&#x27;t install it." in out
+        or "This card may send your login token to another site. Don't install it." in out
     )
-    assert ui.threat_banner(None, 2).count("2 apps show malicious behavior") == 1
+    assert ui.threat_banner(None, 2).count("2 projects show malicious behavior") == 1
     assert ui.threat_banner(None, 0) == ""
 
 

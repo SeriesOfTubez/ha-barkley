@@ -185,7 +185,7 @@ NPM_POLICY = VulnPolicy(
 )
 # An unchanged published library an integration ships (analyzers/libraries.py).
 VENDORED_POLICY = VulnPolicy(
-    Severity.HIGH, False, "shipped unchanged in the app's web files", Severity.MEDIUM
+    Severity.HIGH, False, "shipped unchanged in its web files", Severity.MEDIUM
 )
 
 # (0.14.0, user decision 2026-11-17) Tools that only transform code when the card is
@@ -479,9 +479,9 @@ def _malicious_build(p: _Pkg, mal: list[str], file: str | None, os_: list[str] |
         severity=Severity.HIGH,
         category=Category.DEPENDENCY,
         message=(
-            f"{p.name} {p.version} is used to build the app and is listed as malicious "
+            f"{p.name} {p.version} is used to build the project and is listed as malicious "
             f"({_ids_text(mal)}).{(' ' + said) if said else ''}{where} A build tool runs on "
-            "the developer's machine while the app is built, not in your home, but it could "
+            "the developer's machine while the project is built, not in your home, but it could "
             "change what ships. Barkley read the shipped files themselves; anything found "
             "there is listed on its own. The developer should update or remove this tool."
         ),
@@ -507,7 +507,7 @@ def standin_note(p: _Pkg, file: str | None, history: Callable[[str], str] | None
         message=(
             f"{p.name} {p.version} is the empty package npm publishes after it removes a "
             "malicious one, so the name can't be taken again. It has no code: nothing from "
-            "it is installed or ships with the app. The app doesn't need it."
+            "it is installed or ships with the project. The project doesn't need it."
             + (f" {told}" if told else "")
         ),
         file=file,
