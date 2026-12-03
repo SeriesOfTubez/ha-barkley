@@ -92,6 +92,7 @@ again after the update.
 - In Home Assistant an app is an add-on. Barkley's pages, notifications and docs now say
   integration, card or project where they used to say app for what Barkley scans.
   "App" is left only where it means a Home Assistant app, such as Barkley itself.
+- The base image is Home Assistant's newest Debian (trixie) build.
 - PyYAML 6.0.4, which fixes slow expansion of YAML merge keys. Barkley reads YAML from
   the repos it scans.
 
