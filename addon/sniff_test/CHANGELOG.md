@@ -105,6 +105,8 @@ again after the update.
   login (#44).
 - Auto-sniff: an update that was already in the store could finish before it was
   recorded, and its notification was lost.
+- Scans waiting on GitHub's hourly limit start as soon as you save a token in Settings.
+  Before, they waited out the hour anyway.
 
 ## 0.15.0
 

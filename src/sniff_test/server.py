@@ -246,6 +246,8 @@ class Worker:
         self.budget_fn = budget_fn
         self.sleep_fn = sleep_fn
         self.github_wait: str = ""  # why queued work is paused (shown on the panel)
+        # set (and replaced) when a GitHub token is saved or removed: parked jobs wake
+        self._token_wake = threading.Event()
         self.on_done: list[Callable[[Job], None]] = []  # called after every job (auto-sniff)
         self.jobs: list[Job] = []
         self._q: queue.Queue[Job] = queue.Queue()
@@ -427,8 +429,18 @@ class Worker:
                         flush=True,
                     )
 
-    def _park(self, job: Job, reset_at: float, why: str) -> None:
-        """Wait until GitHub's budget resets; the job then runs (again) from the start.
+    def token_changed(self) -> None:
+        """A GitHub token was saved or removed: parked jobs check the budget again now.
+
+        Every job waiting on the old event wakes; a new one is ready for the next park."""
+        with self._lock:
+            wake, self._token_wake = self._token_wake, threading.Event()
+        wake.set()
+
+    def _park(self, job: Job, reset_at: float, why: str, wake: threading.Event) -> None:
+        """Wait until GitHub's budget resets, or until a token is saved or removed
+        (`wake`, taken before the budget was read so a change in between isn't missed);
+        the caller then checks the budget again and runs the job (again) from the start.
 
         Scans a job already stored are reused on the retry (update checks look them up),
         so nothing finished is lost. Never fails the job: the limit always resets.
@@ -438,22 +450,30 @@ class Worker:
         job.message = f"waiting for GitHub's rate limit; resumes at {when}"
         self.github_wait = f"{why} Queued scans start again by themselves at {when}."
         print(f"job {job.id} {job.repo} waiting until {when}: {why}", file=sys.stderr, flush=True)
+        seconds = min(max(reset_at - time.time(), 0) + 5, 3700)
         try:
-            self.sleep_fn(min(max(reset_at - time.time(), 0) + 5, 3700))
+            if self.sleep_fn is time.sleep:
+                if wake.wait(seconds):
+                    print(f"job {job.id} {job.repo}: the GitHub token changed, checking again",
+                          file=sys.stderr, flush=True)  # fmt: skip
+            else:  # tests pass their own sleep
+                self.sleep_fn(seconds)
         finally:
             self.github_wait = ""
 
     def _budget_ok(self, job: Job) -> bool:
+        wake = self._token_wake
         with self._gate:
             b = self.budget_fn()
             others = sum(_need(j) for j in self.running() if j is not job)
             if b is None or b.remaining >= _need(job) + others:
                 return True
-        tip = " A GitHub token raises the limit to 5,000."
+        tip = (" A GitHub token raises the limit to 5,000. Save one in Settings and "
+               "queued scans start right away.")  # fmt: skip
         token = "" if b.authenticated else tip
         left = f"{b.remaining} of {b.limit} requests left this hour"
         why = f"GitHub's request limit is almost used up ({left}).{token}"
-        self._park(job, b.reset_at, why)
+        self._park(job, b.reset_at, why, wake)
         return False
 
     def _do(self, job: Job) -> None:
@@ -497,11 +517,13 @@ class Worker:
                         while not self._budget_ok(job):
                             pass
                         job.state = "running"
+                        wake = self._token_wake
                         try:
                             self._do(job)
                             break
                         except RateLimitError as ex:  # ran out mid-job: wait, run again
-                            self._park(job, ex.reset_at, str(ex).split(" [", 1)[0] + ".")
+                            why = str(ex).split(" [", 1)[0] + "."
+                            self._park(job, ex.reset_at, why, wake)
                 finally:
                     self._release(job)
                 job.state = "done"
@@ -3559,6 +3581,7 @@ class Panel:
                         settings_mod.remove_token(panel.store.path, panel.option_token)
                     elif not settings_mod.set_token(panel.store.path, get("value")):
                         return self._redirect(f"{self._base()}{page}bad=token")
+                    panel.worker.token_changed()  # jobs waiting on the rate limit look again
                     return self._redirect(f"{self._base()}{page}saved=1")
                 if path.startswith("/ha-token"):
                     if not panel.standalone:

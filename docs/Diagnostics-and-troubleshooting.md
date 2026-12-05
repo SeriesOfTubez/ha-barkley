@@ -74,7 +74,8 @@ Home Assistant's data disk. Standalone uses `/data/tmp`; on the command line, se
 Without a token GitHub allows 60 requests an hour, and a sniff makes about 10 to 20. When the
 budget is used up Barkley waits for the reset and then carries on. A rate limit is never
 treated as a scan result. A token with no scopes (the `github_token` option) raises the
-limit to 5,000.
+limit to 5,000. Scans waiting on the limit start as soon as you save a token on the Settings
+page.
 
 ## The AI button shows an error
 
