@@ -1,14 +1,17 @@
-"""Screenshots for the README and the docs, made from Barkley's own made-up test apps
-(tests/fixtures), never from a real project.
+"""Screenshots for the README and the docs, made from Barkley's own made-up test
+integrations and cards (tests/fixtures), never from a real project.
 
     uv run python scripts/doc_shots.py --reports DIR --answers docs/screenshots/ai-answers.json
     uv run --with playwright python scripts/doc_shots.py ... --shots --out docs/images
 
-`--reports` holds `sniff-test scan tests/fixtures/<name> --json --offline` reports, one
-file per fixture name. The AI text comes from `--answers`: real answers to Barkley's own
-requests for those apps, written by the model named in that file (a stand-in for the
-user's AI Task entity), and every answer goes through the same checks as on a real box
-(report.ai.accept, ai_words.accept, ai_context.accept), so only what passes is shown.
+`--reports` is the scan store the fixtures were scanned into (`sniff-test scan
+tests/fixtures/<name> --store FILE.db`; each fixture's newest scan, named after its folder),
+or a folder of full reports, one `<name>.json` per fixture. (0.15.1) `scan -o`/`--json`
+write the exported report, which the panel can't show. The AI text comes from `--answers`:
+real answers to Barkley's own requests for those projects, written by the model named in
+that file (a stand-in for the user's AI Task entity), and every answer goes through the
+same checks as on a real box (report.ai.accept, ai_words.accept, ai_context.accept), so
+only what passes is shown.
 Nothing here touches the real store, the box or the network (the fonts are served from
 the package)."""
 
@@ -31,7 +34,7 @@ from sniff_test.store import Store
 
 TOKEN = "t0k3n"  # noqa: S105  (a form token for static pages; nothing is served)
 FONTS = Path(__file__).resolve().parent.parent / "src" / "sniff_test" / "assets" / "fonts"
-# The test apps' folder names say what they test; on the pages they get plain example names.
+# The test projects' folder names say what they test; on the pages they get plain example names.
 NAMES = {
     "evil_integration": ("Example: token thief", "integration"),
     "evil_card": ("Example: card that leaks its token", "card"),
@@ -39,10 +42,23 @@ NAMES = {
     "clean_integration": ("Example: weather station", "integration"),
     "oauth_redirects": ("Example: cloud sign-in", "integration"),
 }
-# (0.15) Pages only, not on the list: the made-up app behind the disclosure.yaml spec's
+# (0.15) Pages only, not on the list: the made-up integration behind the disclosure.yaml spec's
 # screenshots (its file is the spec's sample, with one planted difference)
 EXTRA = {"petal_garden": ("Example: Petal Garden (made up)", "integration")}
 SIZE = 12000  # Settings → AI answers, the default
+
+
+def _reports(path: Path) -> dict[str, dict]:
+    """Full reports by fixture name, from a scan store or a folder of `<name>.json`."""
+    if path.is_dir():
+        return {p.stem: json.loads(p.read_text()) for p in sorted(path.glob("*.json"))}
+    scans = Store(path)
+    found: dict[str, dict] = {}
+    for row in scans.history(limit=1000):  # newest first: the first one per name wins
+        rep = scans.report(row.id)
+        name = Path(str((rep.get("target") or {}).get("input", ""))).name
+        found.setdefault(name, rep)
+    return dict(sorted(found.items()))  # saved in name order, like a folder
 
 
 def build(reports_dir: Path, answers_file: Path, out: Path) -> dict[str, bytes]:
@@ -52,12 +68,12 @@ def build(reports_dir: Path, answers_file: Path, out: Path) -> dict[str, bytes]:
     store = Store(out / "doc-shots.db")
     answers = json.loads(answers_file.read_text())
     entity = answers["entity"]
-    reports = {p.stem: json.loads(p.read_text()) for p in sorted(reports_dir.glob("*.json"))}
+    reports = _reports(reports_dir)
     for key, r in reports.items():  # the page shows this instead of the local test folder
         r.setdefault("target", {})["input"] = f"examples/{key.replace('_', '-')}"
     ids = {k: store.save(r) for k, r in reports.items()}
 
-    # item readings first: an app explanation older than them offers "Ask again"
+    # item readings first: an "Explain this integration" answer older than them offers "Ask again"
     order = sorted(answers["answers"].items(), key=lambda kv: not kv[0].endswith("--item"))
     for key, a in order:
         app, kind = key.split("--")
@@ -72,7 +88,7 @@ def build(reports_dir: Path, answers_file: Path, out: Path) -> dict[str, bytes]:
             acc = ai_context.accept(rep, a["item"], a["data"])
             store.save_item_explanation(sid, a["item"], entity, acc)
 
-    # the list: every test app as an installed one, the second weather version offered
+    # the list: every test project as an installed one, the second weather version offered
     rows, names, by_key = [], {}, {}
     for key, (name, kind) in NAMES.items():
         repo = f"example/{key.replace('_', '-')}"
@@ -165,7 +181,7 @@ def shoot(out: Path, chromium: str | None) -> list[Path]:
         for scheme in ("light", "dark"):
             for stem, page_name, width, what in SHOTS:
                 if not (out / f"{page_name}.html").exists():
-                    continue  # (0.15) a made-up app whose report wasn't given
+                    continue  # (0.15) a made-up project whose report wasn't given
                 ctx = b.new_context(viewport={"width": width, "height": 900},
                                     color_scheme=scheme, device_scale_factor=2)  # fmt: skip
                 ctx.route("**/fonts/*", lambda r: r.fulfill(

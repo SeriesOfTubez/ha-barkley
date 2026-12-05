@@ -13,11 +13,20 @@ answer differently.
 To make them again:
 
     for f in evil_integration evil_card hidden_card clean_integration clean_integration_v2 oauth_redirects petal_garden; do
-      uv run sniff-test scan tests/fixtures/$f --json --ha-version 2026.11.2 -o /tmp/reports/$f.json
+      uv run sniff-test scan tests/fixtures/$f --ha-version 2026.11.2 --store /tmp/doc-scans.db
     done
-    uv run --with playwright python scripts/doc_shots.py --reports /tmp/reports \
+    uv run --with playwright python scripts/doc_shots.py --reports /tmp/doc-scans.db \
       --answers docs/screenshots/ai-answers.json --out /tmp/doc-shots --shots
-    # then copy the chosen PNGs into docs/images/
+    # then copy the PNGs the docs use into docs/images/
+
+Scan into a store, not with `-o`: since 0.15.1, `scan -o` writes the exported report,
+which the panel can't show. Start from a new store file, so each fixture has one scan.
+
+To make the AI answers again (after a change to Barkley's AI requests): build each request
+with the code's own `build_request` (`report.ai_context` for the two items, `report.ai_words`
+for the developer's words, then `report.ai` with the checked item readings), have the stand-in
+model answer each one on its own with nothing else in its context, and write the answers in
+this file's shape. Never edit an answer by hand.
 
 Don't add `--offline`: it skips the dependency checks, so every project with requirements
 shows as Unfinished. The dependency checks ask PyPI about the test projects' made-up

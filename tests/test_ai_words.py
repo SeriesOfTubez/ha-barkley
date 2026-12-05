@@ -6,6 +6,8 @@ is kept. It never moves a reading."""
 
 from __future__ import annotations
 
+import re
+
 from sniff_test import readings, ui
 from sniff_test.report import ai_words
 
@@ -202,7 +204,7 @@ def test_the_readmes_opening_is_sent_first_and_not_twice():
     assert [s["start"] for s in segs if s["kind"] == "readme"] == [1, 122]  # line 3 once
     text, _ = ai_words.build_request(rep)
     assert "A card that shows rain radar from radar.example." in text
-    assert "first sentence say what the app is" in text
+    assert "first sentence say what the integration is" in text
     kept, why = ai_words.check(
         "The README says it is a card that shows rain radar from radar.example (README.md:3).",
         ai_words.sent(rep),
@@ -324,3 +326,33 @@ def test_only_the_waiting_line_lays_the_ai_box_out_as_a_row():
         if "display:flex" in body.replace(" ", ""):
             assert sel.strip() == ".aibox.wait", sel
     assert any(sel.strip() == ".aibox.wait" for sel, _ in rules)
+
+
+def test_no_prompt_calls_an_integration_or_card_an_app():
+    """(0.15.1) In Home Assistant an app is an add-on. The AI copies the prompt's words,
+    so only the sentence telling it so may say "app"."""
+    from sniff_test.report import ai, ai_context
+
+    told = "never an app: in Home Assistant an app is an add-on"
+    texts = {
+        "words": ai_words._RULES.format(what="dashboard card"),
+        "role": ai._ROLE.format(what="integration"),
+        **{
+            name: getattr(ai_context, name)
+            for name in (
+                "_RULES",
+                "_MENU_RULES",
+                "_SECOND",
+                "_COMPARE_RULES",
+                "_COMPARE_WHOLE",
+                "_COMPARE_CUT",
+                "_README_RULES",
+            )
+        },
+        "readings": ai._READINGS_RULE,
+        "style": ai._STYLE,
+    }
+    for name, text in texts.items():
+        left = re.sub(r"\s+", " ", text).replace(told, "")
+        assert not re.search(r"\bapps?\b", left, re.I), name
+    assert "says the dashboard card does" in texts["words"]
