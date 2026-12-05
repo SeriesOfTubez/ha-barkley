@@ -211,4 +211,8 @@ rules:
       - pattern: getattr(__builtins__, "=~/^(exec|eval|compile|__import__|open)$/")
       - pattern: __builtins__.__dict__[$X]
       - pattern: globals()["=~/^(exec|eval|__import__|compile)$/"]
-      - pattern: codecs.decode($X, "=~/(?i)^rot_?13$/")
+      # (0.15.1) A builtin looked up by a decoded name. A ROT13 (or other) decode on its
+      # own is not counted: an integration ROT13-encoded a few words of display text to
+      # keep a joke out of plain view. Decoded text that runs is py-b64-exec's (critical).
+      - pattern: getattr(builtins, codecs.decode(...))
+      - pattern: getattr(__builtins__, codecs.decode(...))

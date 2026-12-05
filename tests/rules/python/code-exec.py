@@ -102,6 +102,21 @@ def builtins_lookup(builtins, node, part):
     return value, run
 
 
+def rot13(codecs, sport, alt_summary, HIDDEN, builtins):
+    # (0.15.1) ROT13 that only hides a few words of display text isn't counted
+    # ok: py-obfuscation, py-b64-exec
+    if codecs.decode(str(sport), "rot13") == "sbbgonyy":
+        # ok: py-obfuscation, py-b64-exec
+        summary = codecs.decode(alt_summary, "rot13")
+    # ...but decoded text that runs is
+    # ruleid: py-b64-exec, py-eval-exec
+    exec(codecs.decode(HIDDEN, "rot13"))
+    # ...and so is a builtin looked up by a decoded name
+    # ruleid: py-obfuscation
+    run = getattr(builtins, codecs.decode("riny", "rot13"))
+    return summary, run
+
+
 def own_package(module):
     from importlib import import_module
 

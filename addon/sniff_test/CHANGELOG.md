@@ -33,6 +33,9 @@ again after the update.
   reload, no longer counts as running code built while it runs.
 - An integration importing its own package (`import_module(__package__)`) no longer
   counts as loading code whose name it works out.
+- Text hidden with ROT13 no longer counts as hiding code on its own. An integration used
+  it for a few words of display text. Decoded text that runs still counts, and so does a
+  built-in function looked up by a decoded name (#46).
 - A card that builds its address as `"".concat(location.origin, "/api/…")`, the way
   Babel writes `${location.origin}/api/…`, is now seen to stay on Home Assistant.
 - A voice card that runs Assist itself and plays the spoken answer from the address
