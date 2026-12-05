@@ -111,8 +111,9 @@ rules:
 
   # Whose entries these are is decided after Semgrep, by parsing the file
   # (analyzers/semgrep.py, _entry_filter): async_entries(DOMAIN, ...) with any arguments
-  # or the manifest domain as a literal is the integration's own, and a foreign entry
-  # read only for a non-secret field (host, mac, name, unique_id) is no finding.
+  # or the manifest domain as a literal is the integration's own, a foreign entry
+  # read only for a non-secret field (host, mac, name, unique_id) is no finding, and
+  # (0.15.1) so is one whose data or options feed nothing but a yes/no test.
   - id: ha-foreign-entry-data
     languages: [python]
     severity: ERROR

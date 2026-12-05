@@ -36,6 +36,10 @@ again after the update.
 - Text hidden with ROT13 no longer counts as hiding code on its own. An integration used
   it for a few words of display text. Decoded text that runs still counts, and so does a
   built-in function looked up by a decoded name (#46).
+- An integration that looks at other integrations' settings only to answer yes or no,
+  such as whether a camera still points at an old folder, and keeps nothing but the
+  entry's name or ID, no longer counts as reading their passwords. Barkley checks that
+  the settings go into nothing but a test (`in`, `==`, `isinstance` and the like) (#45).
 - A card that builds its address as `"".concat(location.origin, "/api/…")`, the way
   Babel writes `${location.origin}/api/…`, is now seen to stay on Home Assistant.
 - A voice card that runs Assist itself and plays the spoken answer from the address
@@ -109,6 +113,8 @@ again after the update.
   off-box (#43).
 - A view that serves an integration's own frontend files counted as a page without a
   login (#44).
+- A yes/no check on other integrations' settings read as a possible leak of their
+  passwords (#45).
 - Auto-sniff: an update that was already in the store could finish before it was
   recorded, and its notification was lost.
 - Scans waiting on GitHub's hourly limit start as soon as you save a token in Settings.

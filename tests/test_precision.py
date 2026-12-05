@@ -187,6 +187,92 @@ def test_only_non_secret_fields_of_a_foreign_entry_are_no_finding(tmp_path):
     assert _hits(result, "ha-foreign-entry-data") == [12, 13, 14, 15]
 
 
+# --- 0.15.1 (#45): a foreign entry read only to answer yes or no ----------------------
+
+YES_NO = {
+    "__init__.py": """\
+        from homeassistant.const import CONF_PASSWORD
+
+        KINDS = ("local_file", "generic")
+
+
+        def old_cameras(hass, needle):
+            titles = []
+            for kind in KINDS:
+                for cam in hass.config_entries.async_entries(kind):
+                    values = (*cam.data.values(), *cam.options.values())
+                    if any(isinstance(v, str) and needle in v for v in values):
+                        titles.append(cam.title or kind)
+            return titles
+
+
+        def old_watchers(hass):
+            titles = []
+            for w in hass.config_entries.async_entries("folder_watcher"):
+                values = (*w.data.values(), *w.options.values())
+                if any(isinstance(v, str) and "/www/old/" in v.rstrip("/") + "/" for v in values):
+                    titles.append(w.title)
+            return titles
+
+
+        def listed(hass, pw):
+            a = [e.entry_id for e in hass.config_entries.async_entries("x") if "k" in e.data]
+            b = [e.title for e in hass.config_entries.async_entries("x") if not e.options]
+            for e in hass.config_entries.async_entries("y"):
+                if e.data.get(CONF_PASSWORD) == pw or e.data["url"].startswith("http://a.invalid"):
+                    return e.entry_id
+            return a, b
+        """,
+}
+
+
+@needs_semgrep
+def test_a_foreign_entry_read_only_for_a_yes_no_check_is_no_finding(tmp_path):
+    result, _ = _run(tmp_path, YES_NO)
+    assert _hits(result, "ha-foreign-entry-data") == []
+    assert _hits(result, "ha-foreign-entry-options") == []
+
+
+NOT_YES_NO = {
+    "__init__.py": """\
+        def kept(hass, send):
+            out = []
+            for e in hass.config_entries.async_entries("x"):
+                values = list(e.data.values())
+                if "k" in values:
+                    out.append(values)
+            for e in hass.config_entries.async_entries("x"):
+                if "k" in e.data:
+                    out.append(e)
+            for e in hass.config_entries.async_entries("x"):
+                vals = e.data.values()
+                if "k" in vals:
+                    send(vals)
+            for e in hass.config_entries.async_entries("x"):
+                if send(e.data):
+                    out.append(e.title)
+            for e in hass.config_entries.async_entries("x"):
+                values = e.options.values()
+                values = e.options
+                if "k" in values:
+                    out.append(e.title)
+            for e in hass.config_entries.async_entries("x"):
+                if e.data.get("token") == "a" and e.async_unload():
+                    out.append(e.title)
+            return [e.data.get("k") == "a" for e in hass.config_entries.async_entries("x")], out
+        """,
+}
+
+
+@needs_semgrep
+def test_entry_data_that_goes_anywhere_but_a_test_stays(tmp_path):
+    result, _ = _run(tmp_path, NOT_YES_NO)
+    # kept in a list, the whole entry kept, sent on, the truth of a call, a name
+    # assigned twice, a method called on the entry, a yes/no kept as a value
+    assert _hits(result, "ha-foreign-entry-data") == [4, 8, 11, 15, 23, 25]
+    assert _hits(result, "ha-foreign-entry-options") == [18, 19]
+
+
 # --- change 8: other integrations' options are medium ---------------------------------
 
 

@@ -7,6 +7,9 @@ files with `ast` (py_resolve: never run, never imported) and decide:
   integration's own (`async_entries(DOMAIN, include_ignore=False)`, the manifest domain
   as a literal, any constant holding it) is no finding. A foreign entry read only for a
   non-secret field (`entry.data.get(CONF_HOST)`, `entry.data["mac"]`) is no finding.
+  (0.15.1) Nor is one whose data or options feed nothing but a yes/no test (`in`,
+  `==`, `isinstance`, a truth test, any()/all()) while the loop keeps only the entry's
+  title or ID.
   Anything else stays. A `DOMAIN` imported from another package is another
   integration's domain (that used to pass as "own").
 - `ha-raw-storage-access`: a path into `.storage` in three levels. Into the app's own
@@ -55,10 +58,10 @@ def _dotted(node: ast.AST) -> str:
 # --- whose config entries ------------------------------------------------------------
 
 
-def _entries_loop(tree: ast.AST, line: int) -> tuple[ast.Call, str] | None:
+def _entries_loop(tree: ast.AST, line: int) -> tuple[ast.Call, str, ast.AST] | None:
     """The innermost loop/comprehension over `….config_entries.async_entries(…)` around
-    `line`, as (the call, the loop variable)."""
-    best: tuple[int, ast.Call, str] | None = None
+    `line`, as (the call, the loop variable, the loop)."""
+    best: tuple[int, ast.Call, str, ast.AST] | None = None
     for n in ast.walk(tree):
         if not isinstance(n, _SPAN) or not (n.lineno <= line <= (n.end_lineno or n.lineno)):
             continue
@@ -77,8 +80,8 @@ def _entries_loop(tree: ast.AST, line: int) -> tuple[ast.Call, str] | None:
             ):
                 size = (n.end_lineno or n.lineno) - n.lineno
                 if best is None or size < best[0]:
-                    best = (size, it, target.id)
-    return (best[1], best[2]) if best else None
+                    best = (size, it, target.id, n)
+    return (best[1], best[2], best[3]) if best else None
 
 
 def _own_domain(res: Resolver, rel: str, call: ast.Call, domain: str | None) -> bool:
@@ -179,6 +182,135 @@ def _only_safe_fields(res: Resolver, rel: str, tree: ast.AST, line: int, var: st
     return True
 
 
+# (0.15.1, #45) A foreign entry read only to answer yes or no: the data or options feed
+# nothing but a test (`in`, `==`, `isinstance`, a truth test, any()/all()) that decides a
+# branch, and the loop keeps nothing of the entry but its title or ID.
+_TEST_OPS = (ast.In, ast.NotIn, ast.Eq, ast.NotEq, ast.Is, ast.IsNot)
+_KEPT_FIELDS = frozenset({"title", "entry_id", "domain", "unique_id"})
+_PICKS = frozenset({"values", "keys", "get"})
+_TEXT_METHODS = frozenset({"strip", "lstrip", "rstrip", "lower", "upper", "casefold"})
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Module)
+
+
+def _decides_a_branch(node: ast.AST, up: dict[ast.AST, ast.AST]) -> bool:
+    """`node` ends in a test that only picks a branch, through not/and/or/any()/all()."""
+    while True:
+        p = up.get(node)
+        if isinstance(p, ast.BoolOp) or (isinstance(p, ast.UnaryOp) and isinstance(p.op, ast.Not)):
+            node = p
+            continue
+        if isinstance(p, ast.If | ast.While | ast.IfExp | ast.Assert) and p.test is node:
+            return True
+        if isinstance(p, ast.comprehension) and node in p.ifs:
+            return True
+        if isinstance(p, ast.GeneratorExp) and p.elt is node:
+            call = up.get(p)
+            if (
+                isinstance(call, ast.Call)
+                and _dotted(call.func) in ("any", "all")
+                and call.args == [p]
+                and not call.keywords
+            ):
+                node = call
+                continue
+        return False
+
+
+def _loads(scope: ast.AST, name: str) -> tuple[list[ast.Name], int]:
+    names = [n for n in ast.walk(scope) if isinstance(n, ast.Name) and n.id == name]
+    stores = sum(1 for n in names if not isinstance(n.ctx, ast.Load))
+    return [n for n in names if isinstance(n.ctx, ast.Load)], stores
+
+
+def _scope(node: ast.AST, up: dict[ast.AST, ast.AST]) -> ast.AST | None:
+    p = up.get(node)
+    while p is not None and not isinstance(p, _SCOPES):
+        p = up.get(p)
+    return p
+
+
+def _only_tested(node: ast.AST, up: dict[ast.AST, ast.AST], depth: int = 0) -> bool:
+    """Everything `node` (entry data, or something picked from it) flows into is a test
+    that decides a branch. Any other use (a call, a return, a store we can't follow)
+    is a no."""
+    if depth > 12:
+        return False
+    p = up.get(node)
+    nxt = depth + 1
+    if isinstance(p, ast.Attribute) and p.value is node:
+        call = up.get(p)
+        if p.attr in ("startswith", "endswith"):
+            return isinstance(call, ast.Call) and call.func is p and _decides_a_branch(call, up)
+        return (
+            isinstance(call, ast.Call)
+            and call.func is p
+            and p.attr in _PICKS | _TEXT_METHODS
+            and not call.keywords
+            and _only_tested(call, up, nxt)
+        )
+    if isinstance(p, ast.Subscript):
+        return p.value is node and _only_tested(p, up, nxt)
+    if isinstance(p, ast.Starred):
+        return isinstance(up.get(p), ast.Tuple | ast.List | ast.Set) and _only_tested(p, up, nxt)
+    if isinstance(p, ast.Tuple | ast.List | ast.Set):
+        return _only_tested(p, up, nxt)
+    if isinstance(p, ast.BinOp):
+        return isinstance(p.op, ast.Add) and _only_tested(p, up, nxt)
+    if isinstance(p, ast.Compare):
+        return all(isinstance(op, _TEST_OPS) for op in p.ops) and _decides_a_branch(p, up)
+    if isinstance(p, ast.Call):
+        return (
+            _dotted(p.func) == "isinstance"
+            and len(p.args) == 2
+            and p.args[0] is node
+            and _decides_a_branch(p, up)
+        )
+    if isinstance(p, ast.comprehension):
+        if p.iter is not node or not isinstance(p.target, ast.Name):
+            return False
+        gen = up.get(p)
+        if gen is None:
+            return False
+        loads, _ = _loads(gen, p.target.id)
+        return all(_only_tested(n, up, nxt) for n in loads)
+    if isinstance(p, ast.Assign):
+        if p.value is not node or len(p.targets) != 1 or not isinstance(p.targets[0], ast.Name):
+            return False
+        scope = _scope(p, up)
+        if scope is None:
+            return False
+        loads, stores = _loads(scope, p.targets[0].id)
+        return stores == 1 and all(_only_tested(n, up, nxt) for n in loads)
+    return _decides_a_branch(node, up)
+
+
+def _only_yes_no(tree: ast.AST, line: int, var: str, loop: ast.AST, field: str) -> bool:
+    """Every `<var>.<field>` on `line` only feeds a yes/no test, and everywhere else in
+    the loop the entry is used only for its title or ID (or its data and options,
+    which their own findings cover)."""
+    up = parents(tree)
+    uses = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Attribute)
+        and n.attr == field
+        and n.lineno == line
+        and isinstance(n.value, ast.Name)
+        and n.value.id == var
+    ]
+    if not uses or not all(_only_tested(n, up) for n in uses):
+        return False
+    for n in ast.walk(loop):
+        if isinstance(n, ast.Name) and n.id == var and isinstance(n.ctx, ast.Load):
+            p = up.get(n)
+            if not (isinstance(p, ast.Attribute) and p.attr in _KEPT_FIELDS | {"data", "options"}):
+                return False
+            gp = up.get(p)
+            if isinstance(gp, ast.Call) and gp.func is p:
+                return False
+    return True
+
+
 def entry_finding_dropped(f: Finding, res: Resolver, domain: str | None) -> bool:
     if f.rule_id not in ENTRY_RULES or not f.file or not f.line:
         return False
@@ -188,8 +320,11 @@ def entry_finding_dropped(f: Finding, res: Resolver, domain: str | None) -> bool
     found = _entries_loop(tree, f.line)
     if found is None:
         return False
-    call, var = found
+    call, var, loop = found
     if _own_domain(res, f.file, call, domain):
+        return True
+    field = "data" if f.rule_id == "ha-foreign-entry-data" else "options"
+    if _only_yes_no(tree, f.line, var, loop, field):
         return True
     return f.rule_id == "ha-foreign-entry-data" and _only_safe_fields(
         res, f.file, tree, f.line, var
