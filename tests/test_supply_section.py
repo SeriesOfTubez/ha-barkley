@@ -66,6 +66,10 @@ def test_a_release_file_and_a_project_without_releases_say_what_was_read():
     assert "installs a file attached to release <code>v1.2.0</code>. Barkley read that file" in html
     html = ui.supply_html(_report(install_source="default_branch"))
     assert "has no release the Marketplace can use" in html
+    # (0.15.1) a card Home Assistant 2026.12 installs from its release's ZIP
+    html = ui.supply_html(_report(kind="plugin", install_source="release_zip"))
+    assert ("The Marketplace unpacks the ZIP attached to release <code>v1.2.0</code> and "
+            "installs the files in it. Barkley read those files.") in html  # fmt: skip
 
 
 def test_every_python_package_is_listed_the_apps_own_first():

@@ -71,6 +71,7 @@ INPUTS = {
 def card_report(findings, ref="v1", **kw):
     """A stored card report with every section a re-check has to keep in line."""
     r = report(repo="acme/card", ref=ref, kind="plugin", findings=findings, **kw)
+    r["target"]["installs_for"] = "2026.11.0"  # (0.15.1) the Worker's HA version below
     scored = trust.rescore([(f["id"], f["rule_id"], f["severity"]) for f in findings], True)
     r.update(
         score=scored.score,
@@ -305,7 +306,8 @@ def test_a_recheck_job_saves_a_change_as_a_new_scan_and_leaves_the_old_one(tmp_p
     assert store.report(sid) == rep  # the old entry is exactly as it was
     assert store.get(new_id).score < row.score and store.inputs(new_id) == INPUTS
     assert store.rechecks()[sid][1] == f"changed:{new_id}"
-    found = store.find("acme/card", "v1", exposure="local", tool_version=worker.tool_version)
+    found = store.find("acme/card", "v1", exposure="local", tool_version=worker.tool_version,
+                       ha_version="2026.11.0")  # fmt: skip
     assert found.id == new_id  # the app's page and update checks now use the new entry
     # the old entry is no longer the newest of its version: it isn't re-checked again
     job2 = worker.submit("recheck", "acme/card", "v1", scan=sid)

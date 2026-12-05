@@ -208,7 +208,7 @@ def scan(
     say = progress or (lambda _msg: None)
     with workspace(keep=keep_workspace) as ws:
         say("fetching")
-        target = fetch(source, ws, ref=ref, kind=kind)
+        target = fetch(source, ws, ref=ref, kind=kind, ha_version=ha_version)
         # (0.14.1) unchanged published libraries (analyzers/libraries.py): set aside while
         # the code is read, put back before anything compares files
         if offline:

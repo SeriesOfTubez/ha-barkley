@@ -703,6 +703,13 @@ RULES: dict[str, Explanation] = {
         "No. Barkley checked what it would install instead.",
         "Release file missing",
     ),
+    "repo-card-zip-not-used": _E(
+        "Home Assistant skips the release's ZIP",
+        "The release has a ZIP of the card, but Home Assistant can't use it, so it installs "
+        "the release's other files instead.",
+        "No. Barkley checked the files Home Assistant installs instead.",
+        "Release ZIP not used",
+    ),
     "repo-tag-off-default-branch": _E(
         "The installed version isn't on the project's main line",
         "The version you install has changes that were never added to the project's main "

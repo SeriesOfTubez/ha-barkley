@@ -183,10 +183,11 @@ code sends usage reporting the file says is off until you turn it on.*
 None of this is scored.
 
 - **The project and this release:** what the Marketplace installs (a file attached to
-  the release, the code at the release's tag, or the newest code when there is no
-  release), the project's name on GitHub, whether it's under one person's account or an
-  organization's and when it was created, earlier names, who published this release and
-  when, how many releases the project has and who published them, and how this version's
+  the release, the files in a card's release ZIP, the code at the release's tag, or the
+  newest code when there is no release), the project's name on GitHub, whether it's
+  under one person's account or an organization's and when it was created, earlier
+  names, who published this release and when, how many releases the project has and who
+  published them, and how this version's
   commit is signed: made on github.com and signed by GitHub, signed with the developer's
   own key, not signed (common, and it says nothing bad on its own), or with a signature
   GitHub couldn't verify.

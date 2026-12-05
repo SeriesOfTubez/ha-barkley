@@ -700,7 +700,8 @@ def noun(kind: object) -> str:
 
 
 _SOURCE = {
-    "release_asset": "the exact release zip the Marketplace installs",
+    "release_asset": "the exact release files the Marketplace installs",
+    "release_zip": "the files in the release's ZIP, as the Marketplace unpacks it",
     "tag_source": "the tagged source the Marketplace installs",
     "default_branch": "the default branch, pinned to one commit",
     "local": "a local folder",
@@ -3189,6 +3190,9 @@ def _supply_repo(report: dict[str, Any]) -> str:
     if src == "release_asset":
         li.append(f"The Marketplace installs a file attached to release {ref}. Barkley read "
                   "that file.")  # fmt: skip
+    elif src == "release_zip":  # (0.15.1) a card, Home Assistant 2026.12 and later
+        li.append(f"The Marketplace unpacks the ZIP attached to release {ref} and installs "
+                  "the files in it. Barkley read those files.")  # fmt: skip
     elif src == "tag_source":
         li.append(f"The Marketplace installs the code as it is at {ref}. Barkley read that code.")
     elif src == "default_branch":

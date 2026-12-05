@@ -88,6 +88,9 @@ again after the update.
 
 **Other changes**
 
+- Barkley checks a card the way your Home Assistant installs it: from 2026.12, the files
+  in the ZIP attached to its release when there is one, and the repository's own files
+  for a card that sets `content_in_root`.
 - The list's header links to Barkley's website and to its GitHub repository, which
   has moved to https://github.com/ha-barkley/ha-barkley.
 - The app's Documentation tab and its link point to the new website,

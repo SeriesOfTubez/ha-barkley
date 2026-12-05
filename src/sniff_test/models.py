@@ -284,10 +284,14 @@ class Target:
     repo: str | None = None  # owner/name
     ref: str | None = None
     commit_sha: str | None = None
-    install_source: str = "local"  # release_asset | tag_source | default_branch | local
+    # release_asset | release_zip | tag_source | default_branch | local
+    install_source: str = "local"
     artifact_sha256: str | None = None
     domain: str | None = None
     notes: list[Finding] = field(default_factory=list)  # findings produced while fetching
+    # (0.15.1) cards: the Home Assistant version whose install rules were followed
+    # (fetch.hacs.zip_cards); None, the newest
+    installs_for: str | None = None
     requested_repo: str | None = None  # owner/name as given (may redirect to `repo`)
     repo_meta: dict[str, Any] = field(default_factory=dict)  # GitHub repo API response
     # root-relative path -> sha256 of the bytes as installed, for files our analyzers

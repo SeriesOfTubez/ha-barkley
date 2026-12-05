@@ -5,8 +5,10 @@ Mirrors HACS's install logic closely enough for security purposes:
   for repos without releases, the default branch, pinned here to its commit SHA;
 - integrations: `zip_release` + `filename` -> that release asset; otherwise
   `custom_components/<domain>/` from the tag's source (or repo root with `content_in_root`);
-- plugins (cards): every asset of the release (HACS installs them all), else `dist/`,
-  else repo root.
+- plugins (cards): (0.15.1) from Home Assistant 2026.12, what's in `<card>.zip` when
+  the release has one; else every asset of the release, when one of them has a name the
+  Marketplace accepts; else `dist/`, else the repo root (only the root with
+  `content_in_root`).
 
 We always also download the full source tree at the resolved commit (`source_root`),
 which later analyzers use for lockfiles and release-vs-source comparison.
@@ -15,12 +17,23 @@ which later analyzers use for lockfiles and release-vs-source comparison.
 from __future__ import annotations
 
 import json
+import lzma
+import posixpath
+import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
 from sniff_test.fetch.github import GitHub, parse_repo
+from sniff_test.ha_rules import zip_cards
 from sniff_test.models import Category, Finding, Severity, Target, TargetKind
-from sniff_test.workspace import copy_tree_safely, extract, new_subdir, single_top_dir
+from sniff_test.workspace import (
+    UnsafeArchiveError,
+    copy_tree_safely,
+    extract,
+    new_subdir,
+    single_top_dir,
+)
 
 
 class FetchError(Exception):
@@ -33,6 +46,28 @@ def _read_json(path: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _manifest_bool(value: Any) -> bool:
+    """Core's `manifest_bool` (2026.12, `marketplace/utils/validate.py`): a boolean, or
+    the string "true"/"false" in any case; any other value is left out (False)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    return False
+
+
+def read_hacs(raw: dict[str, Any]) -> dict[str, Any]:
+    """The hacs.json keys Barkley acts on, read the way the Marketplace reads them.
+    (0.15.1) Before, any non-empty value counted as true, even the string "false", and
+    `filename` could be a number or `false`."""
+    filename = raw.get("filename")
+    return {
+        "content_in_root": _manifest_bool(raw.get("content_in_root")),
+        "zip_release": _manifest_bool(raw.get("zip_release")),
+        "filename": filename if isinstance(filename, str) else None,
+    }
 
 
 def detect_kind(source_root: Path, hacs: dict[str, Any]) -> TargetKind:
@@ -75,7 +110,7 @@ def plugin_filenames(repo_name: str, hacs: dict[str, Any]) -> list[str]:
     name, and the full name with .umd.js or -bundle.js. (0.15) The full name was
     missing, so a real card whose file is named after its whole repository failed."""
     if fn := hacs.get("filename"):
-        return [str(fn)]
+        return [fn]
     return [
         f"{repo_name.replace('lovelace-', '')}.js",
         f"{repo_name}.js",
@@ -89,22 +124,177 @@ def _manifest_domain(root: Path) -> str | None:
     return str(domain) if domain else None
 
 
-def _plugin_from_tree(source_root: Path, names: list[str], dest: Path) -> bool:
-    """Copy the card files HACS would pick from the repo tree into dest."""
+def _plugin_from_tree(
+    source_root: Path, names: list[str], dest: Path, hacs: dict[str, Any] | None = None
+) -> bool:
+    """Copy the card files HACS would pick from the repo tree into dest. (0.15.1) With
+    `content_in_root` only the repository root counts (Core `_update_filenames_from_tree`)."""
+    if hacs and hacs["content_in_root"]:
+        return _root_card_files(source_root, names, dest, hacs["filename"])
     for location in (source_root / "dist", source_root):
         if not location.is_dir():
             continue
-        present = {p.name.lower() for p in location.iterdir() if p.is_file()}
-        if any(n.lower() in present for n in names):
-            for p in location.iterdir():
-                if p.is_file() and p.suffix in (".js", ".mjs", ".gz", ".map", ".json"):
-                    (dest / p.name).write_bytes(p.read_bytes())
+        if _copy_card_files(location, names, dest):
             return True
     # Fallback: any .js in dist/ (HACS would reject the repo, but scan what's there).
     js = sorted((source_root / "dist").glob("*.js")) if (source_root / "dist").is_dir() else []
     for p in js:
         (dest / p.name).write_bytes(p.read_bytes())
     return bool(js)
+
+
+def _root_card_files(root: Path, names: list[str], dest: Path, filename: str | None) -> bool:
+    """(0.15.1) content_in_root: what Core installs from the repository root (2026.12,
+    `_update_filenames_from_tree`, `_dashboard_resource_files`, `_wanted_contents`): the
+    card needs an accepted name at the root; then hacs.json's `filename` alone when it is
+    set, else every `.js` file at the root."""
+    present = {p.name: p for p in root.iterdir() if p.is_file() and not p.is_symlink()}
+    if not any(n in present for n in names):
+        return False
+    for n in [filename] if filename else [n for n in present if n.endswith(".js")]:
+        (dest / n).write_bytes(present[n].read_bytes())
+    return True
+
+
+def _copy_card_files(location: Path, names: list[str], dest: Path) -> bool:
+    if not location.is_dir():
+        return False
+    present = {p.name.lower() for p in location.iterdir() if p.is_file()}
+    if not any(n.lower() in present for n in names):
+        return False
+    for p in location.iterdir():
+        if p.is_file() and p.suffix in (".js", ".mjs", ".gz", ".map", ".json"):
+            (dest / p.name).write_bytes(p.read_bytes())
+    return True
+
+
+# (0.15.1) Core's limits for a card's ZIP (`marketplace/const.py`): over them it isn't used
+CORE_MAX_DOWNLOAD = 100 * 1024 * 1024
+CORE_MAX_MEMBERS = 50_000
+
+
+def _archive_name(filename: str) -> str | None:
+    return f"{filename.removesuffix('.js')}.zip" if filename.endswith(".js") else None
+
+
+def release_card_file(asset_names: set[str], names: list[str], zips: bool) -> str | None:
+    """The card's file name, from the release's assets (Core
+    `_release_resource_filename`): a file with an accepted name wins, else (2026.12 on)
+    the first accepted name whose ZIP is there. None: the release isn't used."""
+    for n in names:
+        if n in asset_names:
+            return n
+    if zips:
+        for n in names:
+            if _archive_name(n) in asset_names:
+                return n
+    return None
+
+
+class _ZipNotUsed(Exception):
+    """Home Assistant wouldn't use this ZIP (it falls back, or the install fails)."""
+
+
+def _zip_folder(names: list[str], card: str) -> str | None:
+    """Core `_resource_folder`: "" when the card file is at the ZIP's root, else the one
+    folder holding it as <folder>/<file>; None when neither."""
+    if card in names:
+        return ""
+    folders = [
+        n.split("/")[0]
+        for n in names
+        if n.count("/") == 1 and n.split("/")[0] and n == f"{n.split('/')[0]}/{card}"
+    ]
+    return folders[0] if len(folders) == 1 else None
+
+
+def _check_zip_like_core(path: Path, card: str) -> str:
+    """Core's checks before it unpacks a card's ZIP (`_extract_resource_archive`), on
+    the bytes only: nothing in it runs. Returns the folder to keep; raises _ZipNotUsed
+    with the reason when Home Assistant wouldn't use the ZIP."""
+    if path.stat().st_size > CORE_MAX_DOWNLOAD:
+        raise _ZipNotUsed("it is larger than the 100 MB Home Assistant downloads")
+    try:
+        with zipfile.ZipFile(path) as zf:
+            infos = zf.infolist()
+            if len(infos) > CORE_MAX_MEMBERS:
+                raise _ZipNotUsed(f"it holds more than {CORE_MAX_MEMBERS:,} files")
+            if sum(i.file_size for i in infos) > CORE_MAX_DOWNLOAD:
+                raise _ZipNotUsed("it unpacks to more than 100 MB")
+            folder = _zip_folder(zf.namelist(), card)
+            if folder is None:
+                raise _ZipNotUsed(f"{card} isn't at its top level or in a single folder")
+            try:
+                bad = zf.testzip()
+            except (NotImplementedError, RuntimeError, EOFError, OSError, ValueError,
+                    zipfile.BadZipFile, zlib.error, lzma.LZMAError) as e:  # fmt: skip
+                raise _ZipNotUsed(f"a file in it can't be read ({type(e).__name__})") from e
+            if bad:
+                raise _ZipNotUsed("a file in it is damaged")
+            kept = [_below(i.filename, folder) for i in infos]
+            files = {k for k, i in zip(kept, infos, strict=True) if k and not i.is_dir()}
+            for k, i in zip(kept, infos, strict=True):
+                if not k:
+                    continue
+                # Core `resolve_in_directory`: only a name that resolves outside counts
+                norm = posixpath.normpath(k)
+                if k.startswith("/") or norm == ".." or norm.startswith("../"):
+                    raise _ZipNotUsed("a file in it would land outside the card's folder")
+                parts = k.rstrip("/").split("/")
+                if any("/".join(parts[:d]) in files for d in range(1, len(parts) + i.is_dir())):
+                    raise _ZipNotUsed("a name in it is both a file and a folder")
+    except zipfile.BadZipFile as e:
+        raise _ZipNotUsed("it isn't a ZIP Home Assistant can open") from e
+    return folder
+
+
+def _below(name: str, folder: str) -> str | None:
+    """Core `_path_below`: the name inside `folder`, None (or "") for anything else."""
+    if not folder:
+        return name
+    return name[len(folder) + 1 :] if name.startswith(f"{folder}/") else None
+
+
+def _card_from_zip(
+    gh: GitHub, asset: dict[str, Any], card: str, ws: Path
+) -> tuple[Path, str, list[str]]:
+    """Download the card's ZIP, check it like Home Assistant, unpack it with Barkley's
+    own safe extract. Returns (the folder Home Assistant installs, sha256, skipped links).
+    _ZipNotUsed: Home Assistant wouldn't use it. FetchError: Barkley won't unpack it."""
+    if int(asset.get("size") or 0) > CORE_MAX_DOWNLOAD:
+        raise _ZipNotUsed("it is larger than the 100 MB Home Assistant downloads")
+    path = ws / "card.zip"
+    digest = gh.download(asset["url"], path)
+    folder = _check_zip_like_core(path, card)
+    out = new_subdir(ws, "zip")
+    try:
+        links = [str(out / n) for n in extract(path, out)]
+    except UnsafeArchiveError as e:
+        raise FetchError(
+            f"The release's {asset['name']} is what Home Assistant installs, and Barkley "
+            f"won't unpack it safely ({e}), so it can't check this version."
+        ) from e
+    root = out / folder if folder else out
+    if not (root / card).is_file():  # e.g. the card file was a link, which is skipped
+        raise FetchError(
+            f"Barkley couldn't read {card} from the release's {asset['name']}, so it can't "
+            "check this version."
+        )
+    return root, digest, links
+
+
+def _zip_not_used_note(zip_name: str, why: str) -> Finding:
+    return Finding(
+        rule_id="repo-card-zip-not-used",
+        title="Home Assistant skips the release's ZIP",
+        severity=Severity.INFO,
+        category=Category.REPO,
+        message=(
+            f"The release has {zip_name}, but Home Assistant can't use it: {why}. It "
+            "installs the release's other files instead, and Barkley checked those."
+        ),
+        analyzer="fetch",
+    )
 
 
 # (0.14.0) Limits for a card release's assets, now that all of them are fetched. One
@@ -183,6 +373,7 @@ def fetch_remote(
     ref: str | None = None,
     kind: TargetKind | None = None,
     gh: GitHub | None = None,
+    ha_version: str | None = None,
 ) -> Target:
     parsed = parse_repo(source)
     if not parsed:
@@ -214,7 +405,7 @@ def fetch_remote(
     src_dir = new_subdir(ws, "source")
     links = [str(src_dir / n) for n in extract(tarball, src_dir)]  # (0.15.1, #44)
     source_root = single_top_dir(src_dir)
-    hacs = _read_json(source_root / "hacs.json")
+    hacs = read_hacs(_read_json(source_root / "hacs.json"))
     kind = kind or detect_kind(source_root, hacs)
     assets = {a["name"]: a for a in (release or {}).get("assets", [])}
 
@@ -249,21 +440,44 @@ def fetch_remote(
             root, more = integration_dir(source_root, hacs)
             notes += more
     else:
-        names = [n.lower() for n in plugin_filenames(name, hacs)]
-        if assets:
+        names = plugin_filenames(name, hacs)
+        zips = zip_cards(ha_version)
+        # (0.15.1) The release is used only when one of its assets has a name the
+        # Marketplace accepts (or, from 2026.12, that name's ZIP), and never with
+        # content_in_root: then the card comes from the repository's files.
+        card = None
+        if assets and not hacs["content_in_root"]:
+            card = release_card_file(set(assets), names, zips)
+        zip_name = _archive_name(card) if card and zips else None
+        root = install
+        if zip_name in assets:
+            try:
+                root, artifact_sha, more = _card_from_zip(gh, assets[zip_name], card, ws)
+            except _ZipNotUsed as e:
+                if card not in assets:  # Core: no file to fall back to, the install fails
+                    raise FetchError(
+                        f"Home Assistant can't install this version: the release's {zip_name} "
+                        f"can't be used ({e}) and the release has no {card}."
+                    ) from e
+                notes.append(_zip_not_used_note(str(zip_name), str(e)))
+                assets.pop(str(zip_name))
+            else:
+                links += more
+                downloads = _count(assets[zip_name])
+                install_source = "release_zip"
+        if card and install_source != "release_zip":
             # (0.14.0) HACS installs *every* asset of the release for a card (2.0.5,
             # `repositories/base.py` gather_files_to_download), and a card's file may
             # import the others (bundlers split code into chunks). 0.13.0 fetched only
             # the asset named like the card, so the chunks were never read.
             for a in _release_assets(list(assets.values())):
                 digest = gh.download(a["url"], install / a["name"])
-                if a["name"].lower() in names:  # the card's own file, as before
+                if a["name"] == card:  # the card's own file, as before
                     artifact_sha = digest
                     downloads = _count(a)
             install_source = "release_asset"
-        elif not _plugin_from_tree(source_root, names, install):
+        elif not card and not _plugin_from_tree(source_root, names, install, hacs):
             raise FetchError("could not locate a card .js file the way HACS would")
-        root = install
 
     return Target(
         source=source,
@@ -277,6 +491,7 @@ def fetch_remote(
         artifact_sha256=artifact_sha,
         domain=_manifest_domain(root) if kind is TargetKind.INTEGRATION else None,
         notes=notes,
+        installs_for=ha_version if kind is TargetKind.PLUGIN else None,
         requested_repo=f"{parsed[0]}/{parsed[1]}",
         repo_meta=repo,
         stars=_count(repo, "stargazers_count"),
@@ -297,14 +512,14 @@ def fetch_local(source: str, ws: Path, kind: TargetKind | None = None) -> Target
         raise FetchError(f"not a directory: {source}")
     src_dir = new_subdir(ws, "source")
     links = [str(src_dir / n) for n in copy_tree_safely(path, src_dir)]  # (0.15.1, #44)
-    hacs = _read_json(src_dir / "hacs.json")
+    hacs = read_hacs(_read_json(src_dir / "hacs.json"))
     kind = kind or detect_kind(src_dir, hacs)
     notes: list[Finding] = []
     if kind is TargetKind.INTEGRATION:
         root, notes = integration_dir(src_dir, hacs)
     else:
         install = new_subdir(ws, "install")
-        if not _plugin_from_tree(src_dir, plugin_filenames(path.name, hacs), install):
+        if not _plugin_from_tree(src_dir, plugin_filenames(path.name, hacs), install, hacs):
             # Local scans are for development: fall back to every .js in the tree.
             root = src_dir
         else:
@@ -321,7 +536,15 @@ def fetch_local(source: str, ws: Path, kind: TargetKind | None = None) -> Target
     )
 
 
-def fetch(source: str, ws: Path, ref: str | None = None, kind: TargetKind | None = None) -> Target:
+def fetch(
+    source: str,
+    ws: Path,
+    ref: str | None = None,
+    kind: TargetKind | None = None,
+    ha_version: str | None = None,
+) -> Target:
+    """`ha_version`: the Home Assistant version whose install rules a card follows
+    (zip_cards); None, the newest."""
     if Path(source).expanduser().exists():
         return fetch_local(source, ws, kind)
-    return fetch_remote(source, ws, ref=ref, kind=kind)
+    return fetch_remote(source, ws, ref=ref, kind=kind, ha_version=ha_version)

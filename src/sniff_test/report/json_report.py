@@ -180,6 +180,7 @@ def to_dict(scan: ScanResult) -> dict[str, Any]:
             "ref": t.ref,
             "commit_sha": t.commit_sha,
             "install_source": t.install_source,
+            **({"installs_for": t.installs_for} if t.installs_for else {}),
             **({"signature": dict(t.signature)} if t.signature else {}),
             "artifact_sha256": t.artifact_sha256,
             "domain": t.domain,

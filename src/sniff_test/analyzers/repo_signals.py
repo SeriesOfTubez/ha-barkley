@@ -477,7 +477,7 @@ def compare_card_asset(
                             Severity.MEDIUM,
                             f"The released {rel} differs from the copy committed at the "
                             "release tag, so reviewing the repository doesn't review what "
-                            "you install. Scanned: the release asset.",
+                            "you install. Scanned: the release's files.",
                             rel,
                         )
                     )
@@ -498,7 +498,10 @@ def tag_off_default_branch(target: Target, gh: GitHub, owner: str, name: str) ->
     Default-branch installs are pinned to that branch's head and never apply. An API
     failure is no finding, never a guess.
     """
-    if target.install_source not in ("tag_source", "release_asset") or not target.ref:
+    if (
+        target.install_source not in ("tag_source", "release_asset", "release_zip")
+        or not target.ref
+    ):
         return None
     default = target.repo_meta.get("default_branch")
     if not default:
@@ -623,7 +626,8 @@ def run(target: Target, gh: GitHub | None = None) -> tuple[AnalyzerResult, Prove
         findings.append(off)
 
     # Release asset vs tag source
-    if target.install_source == "release_asset" and target.source_root is not None:
+    asset = target.install_source in ("release_asset", "release_zip")  # (0.15.1) a card's ZIP
+    if asset and target.source_root is not None:
         if target.kind is TargetKind.INTEGRATION:
             if (tree := _integration_tree(target)) is not None:
                 findings += compare_integration_asset(target.root, tree)
