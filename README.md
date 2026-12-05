@@ -23,6 +23,18 @@ Assistant apps (add-ons), AppDaemon apps, Python scripts, themes or templates ye
 > [AI-assisted development](#ai-assisted-development) for what that means and what is
 > checked before anything ships.
 
+> **Barkley has moved** to the ha-barkley organization:
+> https://github.com/ha-barkley/ha-barkley.
+>
+> - **As a Home Assistant app:** if you added the old address
+>   (`https://github.com/SeriesOfTubez/ha-barkley`), keep it. GitHub forwards it to the new
+>   one, and updates keep coming. Don't add the new address as well: Home Assistant would
+>   list Barkley twice, and installing the second one starts over without your scans or
+>   settings.
+> - **Standalone:** from 0.15.1 the image is `ghcr.io/ha-barkley/barkley`. Barkley 0.15.0
+>   shows a banner with the new image once 0.15.1 is out. Change `image:` in
+>   `compose.yaml` to it.
+
 <table><tr><td><a href="docs/images/list-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/list-dark.png"><img src="docs/images/list-light.png" alt="The list of installed integrations and cards" width="200"></picture></a><br><sub>The list of installed projects</sub></td><td><a href="docs/images/project-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/project-dark.png"><img src="docs/images/project-light.png" alt="A project's page with a found threat" width="200"></picture></a><br><sub>A project's page with a found threat</sub></td><td><a href="docs/images/picture-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/picture-dark.png"><img src="docs/images/picture-light.png" alt="What it touches: the picture" width="200"></picture></a><br><sub>What it touches: the picture</sub></td><td><a href="docs/images/ai-reading-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-reading-dark.png"><img src="docs/images/ai-reading-light.png" alt="The AI's reading of the code" width="200"></picture></a><br><sub>The AI's reading of the code</sub></td></tr></table>
 
 <sub>Screenshots from Barkley's own made-up test projects, not real ones. The AI text is real output from Claude Sonnet 5.5, standing in for the AI Task model you pick; your model's answers will differ.</sub>
