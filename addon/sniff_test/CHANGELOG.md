@@ -1,7 +1,7 @@
 # Changelog
 
 Barkley is AI-assisted. The full release notes are on GitHub:
-https://github.com/SeriesOfTubez/ha-barkley/releases
+https://github.com/ha-barkley/ha-barkley/releases
 
 ## 0.15.1
 
@@ -86,7 +86,7 @@ again after the update.
 **Other changes**
 
 - The list's header links to Barkley's website and to its GitHub repository, which
-  moves to https://github.com/ha-barkley/ha-barkley.
+  has moved to https://github.com/ha-barkley/ha-barkley.
 - The app's Documentation tab and its link point to the new website,
   https://ha-barkley.github.io/, where the docs now live.
 - In Home Assistant an app is an add-on. Barkley's pages, notifications and docs now say

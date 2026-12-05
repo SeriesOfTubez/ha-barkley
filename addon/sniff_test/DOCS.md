@@ -366,7 +366,7 @@ works, Barkley doesn't start, and the log says why.
 ## Installing
 
 From the app store: Settings → Apps → the app store → ⋮ → Repositories, add
-`https://github.com/SeriesOfTubez/ha-barkley`, then install Barkley. Home Assistant
+`https://github.com/ha-barkley/ha-barkley`, then install Barkley. Home Assistant
 downloads a prebuilt image for your box (amd64 or aarch64). Updates then appear on the
 app's page like any other app's.
 

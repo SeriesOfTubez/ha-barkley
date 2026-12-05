@@ -12,7 +12,7 @@
 ## Install
 
 1. Settings → Apps → the app store → ⋮ → Repositories, and add
-   `https://github.com/SeriesOfTubez/ha-barkley`.
+   `https://github.com/ha-barkley/ha-barkley`.
 2. Install **Barkley**, start it, and open it from the sidebar.
 
 Home Assistant downloads a prebuilt image for your box. Nothing needs configuring before
@@ -48,6 +48,14 @@ Each image is built on GitHub's runners by the repository's release workflow and
 with Cosign by that workflow. Home Assistant doesn't check app signatures, so there is
 nothing you have to do. If you'd like to check it yourself, use the version you are
 installing:
+
+```sh
+cosign verify ghcr.io/ha-barkley/barkley:0.15.1 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/ha-barkley/ha-barkley/'
+```
+
+Versions 0.15.0 and earlier were published before the move, under the old address:
 
 ```sh
 cosign verify ghcr.io/seriesoftubez/barkley:0.15.0 \

@@ -2,8 +2,8 @@
 
 # 🐕 Barkley
 
-[![Tests](https://github.com/SeriesOfTubez/ha-barkley/actions/workflows/ci.yaml/badge.svg)](https://github.com/SeriesOfTubez/ha-barkley/actions/workflows/ci.yaml)
-[![Security](https://github.com/SeriesOfTubez/ha-barkley/actions/workflows/security.yaml/badge.svg)](https://github.com/SeriesOfTubez/ha-barkley/actions/workflows/security.yaml)
+[![Tests](https://github.com/ha-barkley/ha-barkley/actions/workflows/ci.yaml/badge.svg)](https://github.com/ha-barkley/ha-barkley/actions/workflows/ci.yaml)
+[![Security](https://github.com/ha-barkley/ha-barkley/actions/workflows/security.yaml/badge.svg)](https://github.com/ha-barkley/ha-barkley/actions/workflows/security.yaml)
 
 Every integration gets a sniff test before it gets into the house.
 
@@ -147,7 +147,7 @@ and the AI features work, and what the app is allowed to do.
 Barkley runs as an app (add-on), so it needs Home Assistant OS.
 
 1. Settings → Apps → the app store → ⋮ → Repositories, and add
-   `https://github.com/SeriesOfTubez/ha-barkley`.
+   `https://github.com/ha-barkley/ha-barkley`.
 2. Install **Barkley**, start it, and open it from the sidebar.
 
 The app store downloads a prebuilt image (amd64 or aarch64, about 200 MB). Most scans
@@ -313,6 +313,14 @@ and a version that is already published is never overwritten.
 Each image is signed with [Cosign](https://docs.sigstore.dev/) by that workflow. Home
 Assistant doesn't check app signatures, so there is nothing you have to do; if you'd
 like to check the signature yourself:
+
+```sh
+cosign verify ghcr.io/ha-barkley/barkley:0.15.1 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/ha-barkley/ha-barkley/'
+```
+
+Versions 0.15.0 and earlier were published before the move, under the old address:
 
 ```sh
 cosign verify ghcr.io/seriesoftubez/barkley:0.15.0 \

@@ -2307,7 +2307,7 @@ def render_versions(
                    base=base)  # fmt: skip
 
 
-ISSUES = "https://github.com/SeriesOfTubez/ha-barkley/issues/new"
+ISSUES = "https://github.com/ha-barkley/ha-barkley/issues/new"
 
 
 def issue_url(template: str, **fields: str) -> str:

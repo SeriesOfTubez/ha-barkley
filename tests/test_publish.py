@@ -24,7 +24,7 @@ import stage_addon
 ROOT = Path(__file__).parent.parent
 ADDON = ROOT / "addon" / "sniff_test"
 WORKFLOWS = ROOT / ".github" / "workflows"
-REPO = "SeriesOfTubez/ha-barkley"
+REPO = "ha-barkley/ha-barkley"
 
 
 def _yaml(path):
