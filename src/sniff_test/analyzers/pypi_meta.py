@@ -189,11 +189,11 @@ def _tied(name: str, target: str, tie: str, owner: str, plats: set[str]) -> Find
     if tie == "attested":
         return _f(
             TIED_RULE,
-            "Package name close to a popular one, published by this app's owner",
+            "Package name close to a popular one, published by this integration's owner",
             Severity.INFO,
             f"'{name}' is one typo away from the popular package '{target}'. PyPI's record "
             f"of how it was published names a GitHub workflow in {owner[:39]}'s account, the "
-            "owner of this app, so it's their own library, not an imitation.",
+            "owner of this integration, so it's their own library, not an imitation.",
             f"{name} ~ {target}",
             platforms=frozenset(plats),
         )
@@ -202,7 +202,7 @@ def _tied(name: str, target: str, tie: str, owner: str, plats: set[str]) -> Find
         "Possible typosquat of a popular package",
         Severity.MEDIUM,
         f"'{name}' is one typo away from the popular package '{target}'. Its PyPI page links "
-        f"to {owner[:39]}'s GitHub account, the owner of this app. Anyone can type a link, "
+        f"to {owner[:39]}'s GitHub account, the owner of this integration. Anyone can type a link, "
         "so that doesn't prove who published it.",
         f"{name} ~ {target}",
         tags=frozenset({Tag.POSSIBLE}),

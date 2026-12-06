@@ -54,6 +54,7 @@ from sniff_test.fetch.github import GitHubError, NotFoundError, RateLimit, RateL
 from sniff_test.releases import ReleasesError
 from sniff_test.report import ai as report_ai
 from sniff_test.report import ai_context, ai_words, context
+from sniff_test.report.json_report import export as json_export
 from sniff_test.report.json_report import sanitize_untrusted
 from sniff_test.store import ScanRow, Store, StoreError
 
@@ -187,7 +188,7 @@ def failure_message(ex: BaseException) -> str:
         (ReleasesError, "Barkley couldn't find that release"),
         (GitHubError, "GitHub didn't answer"),
         (HttpError, "a download failed"),
-        (FetchError, "Barkley couldn't download the app"),
+        (FetchError, "Barkley couldn't download the project"),
         (HAEnvError, "Home Assistant's package list couldn't be fetched"),
         (StoreError, "Barkley's scan store couldn't be read or written"),
         (MemoryError, "the scan ran out of memory"),
@@ -245,6 +246,8 @@ class Worker:
         self.budget_fn = budget_fn
         self.sleep_fn = sleep_fn
         self.github_wait: str = ""  # why queued work is paused (shown on the panel)
+        # set (and replaced) when a GitHub token is saved or removed: parked jobs wake
+        self._token_wake = threading.Event()
         self.on_done: list[Callable[[Job], None]] = []  # called after every job (auto-sniff)
         self.jobs: list[Job] = []
         self._q: queue.Queue[Job] = queue.Queue()
@@ -426,8 +429,18 @@ class Worker:
                         flush=True,
                     )
 
-    def _park(self, job: Job, reset_at: float, why: str) -> None:
-        """Wait until GitHub's budget resets; the job then runs (again) from the start.
+    def token_changed(self) -> None:
+        """A GitHub token was saved or removed: parked jobs check the budget again now.
+
+        Every job waiting on the old event wakes; a new one is ready for the next park."""
+        with self._lock:
+            wake, self._token_wake = self._token_wake, threading.Event()
+        wake.set()
+
+    def _park(self, job: Job, reset_at: float, why: str, wake: threading.Event) -> None:
+        """Wait until GitHub's budget resets, or until a token is saved or removed
+        (`wake`, taken before the budget was read so a change in between isn't missed);
+        the caller then checks the budget again and runs the job (again) from the start.
 
         Scans a job already stored are reused on the retry (update checks look them up),
         so nothing finished is lost. Never fails the job: the limit always resets.
@@ -437,22 +450,30 @@ class Worker:
         job.message = f"waiting for GitHub's rate limit; resumes at {when}"
         self.github_wait = f"{why} Queued scans start again by themselves at {when}."
         print(f"job {job.id} {job.repo} waiting until {when}: {why}", file=sys.stderr, flush=True)
+        seconds = min(max(reset_at - time.time(), 0) + 5, 3700)
         try:
-            self.sleep_fn(min(max(reset_at - time.time(), 0) + 5, 3700))
+            if self.sleep_fn is time.sleep:
+                if wake.wait(seconds):
+                    print(f"job {job.id} {job.repo}: the GitHub token changed, checking again",
+                          file=sys.stderr, flush=True)  # fmt: skip
+            else:  # tests pass their own sleep
+                self.sleep_fn(seconds)
         finally:
             self.github_wait = ""
 
     def _budget_ok(self, job: Job) -> bool:
+        wake = self._token_wake
         with self._gate:
             b = self.budget_fn()
             others = sum(_need(j) for j in self.running() if j is not job)
             if b is None or b.remaining >= _need(job) + others:
                 return True
-        tip = " A GitHub token raises the limit to 5,000."
+        tip = (" A GitHub token raises the limit to 5,000. Save one in Settings and "
+               "queued scans start right away.")  # fmt: skip
         token = "" if b.authenticated else tip
         left = f"{b.remaining} of {b.limit} requests left this hour"
         why = f"GitHub's request limit is almost used up ({left}).{token}"
-        self._park(job, b.reset_at, why)
+        self._park(job, b.reset_at, why, wake)
         return False
 
     def _do(self, job: Job) -> None:
@@ -496,11 +517,13 @@ class Worker:
                         while not self._budget_ok(job):
                             pass
                         job.state = "running"
+                        wake = self._token_wake
                         try:
                             self._do(job)
                             break
                         except RateLimitError as ex:  # ran out mid-job: wait, run again
-                            self._park(job, ex.reset_at, str(ex).split(" [", 1)[0] + ".")
+                            why = str(ex).split(" [", 1)[0] + "."
+                            self._park(job, ex.reset_at, why, wake)
                 finally:
                     self._release(job)
                 job.state = "done"
@@ -678,7 +701,7 @@ def not_installed_cards_html(
     bar = f'<div class="bar"><span class="lead">{again}{page}</span></div>' if again or page else ""
     if v.view == "table":
         body = (
-            '<div class="box tablebox"><table class="apps"><tr><th>Readings</th><th>App</th>'
+            '<div class="box tablebox"><table class="apps"><tr><th>Readings</th><th>Name</th>'
             "<th>Notes</th><th></th></tr>"
             + "".join(ui.card_row(base, c) for c in window)
             + "</table></div>"
@@ -705,7 +728,7 @@ def render_installed(
     refresh = f'<a href="{base}/?refresh=1">refresh</a>'
     if state.error:
         return (
-            '<div class="banner warn">Barkley can\'t list your installed apps: '
+            '<div class="banner warn">Barkley can\'t list your installed integrations and cards: '
             f"{e(state.error, 300)} ({refresh}). You can still check a repository by name "
             "below.</div>"
         )
@@ -737,10 +760,10 @@ def render_installed(
     lead = ""
     if never or again:  # the list's one primary action; nothing when everything is sniffed
         if never and again:
-            label = (f"Sniff {never} apps not yet sniffed with the current rules, "
+            label = (f"Sniff {never} projects not yet sniffed with the current rules, "
                      f"and {again} unfinished again")  # fmt: skip
         elif never:
-            label = f"Sniff {never} apps not yet sniffed with the current rules"
+            label = f"Sniff {never} projects not yet sniffed with the current rules"
         else:
             label = f"Sniff {again} unfinished again"
         lead = (
@@ -754,7 +777,8 @@ def render_installed(
             f'<form method=post action="{base}/sniff-all-again">'
             f'<input type=hidden name=token value="{token}">'
             f'<input type=hidden name=back value="{back}">'
-            f'<button title="A fresh scan of every installed app, one after another">'
+            '<button title="A fresh scan of every installed integration and card, one after '
+            'another">'
             f"Sniff all {len(rows)} again</button></form>"
         )
     found = sum(  # (preview) a found threat puts one sentence above the list
@@ -796,7 +820,8 @@ def _token_banner(base: str, panel: Panel) -> str:
     if not src:
         return (
             '<div class="banner warn"><b>Barkley needs its own Home Assistant token</b> to '
-            f'list your apps and notify you. <a href="{base}/setup">Set it up</a>.</div>'
+            "list your integrations and cards and notify you. "
+            f'<a href="{base}/setup">Set it up</a>.</div>'
         )
     meta = ha_token.Meta.load(panel.store)
     if src == "barkley" and meta.error:
@@ -844,12 +869,13 @@ STATUS_RECENT = 600  # seconds a finished job stays in the status strip
 @dataclass
 class AiRun:
     """(0.15) One AI request waiting for its answer: the scan, the item ("" for Explain
-    this app), when it started, and the app's repository."""
+    this integration or card), when it started, the repository and its kind."""
 
     sid: int
     item: str
     started: float
     repo: str
+    kind: str = ""
 
 
 def ai_why(ex: BaseException, timeout: float | None = None) -> str:
@@ -926,7 +952,7 @@ def status_html(
         elif j.state == "waiting":
             lines.append(f"{ui.icon('clock', 14, 'muted')} {name(j)}: {e(j.message, 200)}")
     for a in ai:
-        what = "Explain this app" if not a.item else "Explain in context"
+        what = f"Explain this {ui.noun(a.kind)}" if not a.item else "Explain in context"
         lines.append(
             f'<span class="aiwait"><span class="thinking">{ui.icon("sparkle", 14)}</span>'
             f'<b>Your AI is answering about {app(a)}…</b> <span class="small">({what}, '
@@ -991,7 +1017,8 @@ def render_index(
     out = [
         f'<div class="head"><h1>{ui.logo_img()}Barkley</h1>'
         f'<a class="small" href="{base}/?{here}">{ui.icon("refresh")} Refresh</a>'
-        f'<a class="small" href="{base}/settings">{ui.icon("wrench")} Settings</a></div>',
+        f'<a class="small" href="{base}/settings">{ui.icon("wrench")} Settings</a>'
+        f"{ui.project_links()}</div>",
         status,
         _cpu_banner(cpu_gap),
         _memory_banner(mem) if mem else "",
@@ -1155,8 +1182,9 @@ def ha_token_block(base: str, store: Store, period: int, token: str) -> str:
     return (
         '<div class="setrow" id="ha-token"><div><b>Home Assistant token</b>'
         '<p class="muted small">'
-        "Barkley uses its own token to read your apps and send notifications. It must be an "
-        "administrator's token, because Home Assistant only lists apps to administrators. "
+        "Barkley uses its own token to list your integrations and cards and send notifications. "
+        "It must be an administrator's token, because Home Assistant only lists them to "
+        "administrators. "
         "Create token has you log in to Home Assistant once more and makes the token. The "
         "tokens from that login are revoked right after. Barkley keeps its token in its own "
         f"file, never in its database.</p>{err}</div>"
@@ -1179,36 +1207,35 @@ SETTING_HELP = {
     ),
     "Minor items": (
         "These touch no password or login, change nothing, and usually have a plain "
-        "reason: listing user accounts (names only), reading other apps' settings (their "
+        "reason: listing user accounts (names only), reading other integrations' settings (their "
         "options, not their stored data), writing its own files in Home Assistant's "
         ".storage folder, a vulnerability in a build tool that never ships in a card, "
         "installing its own declared libraries, and usage reporting that is disclosed or "
-        "optional. When hidden, an app's page says how many it left out and has a link to "
+        "optional. When hidden, each page says how many it left out and has a link to "
         "show them. "
-        "Changing who can log in, reading other apps' stored data or passwords, and code "
+        "Changing who can log in, reading other integrations' stored data or passwords, and code "
         "Barkley couldn't read are never minor. Minor items never change the readings."
     ),
     "Auto-sniff": (
-        "When the Marketplace installs or updates an app, or offers an update, Barkley "
-        "sniffs that version and notifies you. Once a day it also checks whether the "
-        "libraries in your installed apps and waiting updates have new known "
-        "vulnerabilities or have been found to be malware. That check doesn't download or "
-        "scan the app's code again. A new integration runs as soon as it's installed. "
-        "Home Assistant opens its setup right away, and that loads its code before the "
-        "auto-sniff can finish. So sniff a new app from search before you install it. "
-        "Barkley sniffs an update as soon as the Marketplace offers it, so you hear what it "
-        "changes before you update."
+        "When the Marketplace installs or updates an integration or card, or offers an update, "
+        "Barkley sniffs that version and notifies you. Once a day it also checks whether the "
+        "libraries in your installed projects and waiting updates have new known vulnerabilities "
+        "or have been found to be malware. That check doesn't download or scan the project's code "
+        "again. A new integration runs as soon as it's installed. Home Assistant opens its setup "
+        "right away, and that loads its code before the auto-sniff can finish. So sniff a new "
+        "project from search before you install it. Barkley sniffs an update as soon as the "
+        "Marketplace offers it, so you hear what it changes before you update."
     ),
     "Notify": (
         "Every result goes to Home Assistant's bell. Pick a notify service, such as your "
-        "phone, to get it there too. A notification carries the app's name, its version, "
-        "the readings and counts, never text from the app's code."
+        "phone, to get it there too. A notification carries the project's name, its version, "
+        "the readings and counts, never text from its code."
     ),
     "Notify when": (
-        "Every auto-sniff is listed under Auto-sniff activity and on the app's page either "
+        "Every auto-sniff is listed under Auto-sniff activity and on the project's page either "
         "way. This only decides which ones also notify you. Signs of malicious behavior "
         "always notify, and so does a sniff that didn't finish or couldn't run, because "
-        "then Barkley can't say the app is fine."
+        "then Barkley can't say the project is fine."
     ),
     "AI": (
         "Explanations go through the Home Assistant AI Task entity you pick, so they use the "
@@ -1218,30 +1245,30 @@ SETTING_HELP = {
     ),
     "AI mode": (
         "Explain only sends what Barkley found. Explain and read code also lets you ask about "
-        "one item, address or port, and sends the app's own code around it. That code is "
+        "one item, address or port, and sends the project's own code around it. That code is "
         "public on GitHub, and Barkley kept it from the scan. Nothing from your Home "
         "Assistant is ever sent."
     ),
     "Parallel scans": (
-        "Each parallel scan checks a different app. Another scan starts only when there's "
+        "Each parallel scan checks a different project. Another scan starts only when there's "
         "memory for it (see Memory for scans); otherwise it waits its turn. Two checks of the "
-        "same app never run together. Scans also share the processor. Keep Parallel scans "
+        "same project never run together. Scans also share the processor. Keep Parallel scans "
         "times Semgrep jobs at or below the number of processor cores (4 on many Home "
-        "Assistant boxes). Above that, a big app's checks can run out of time, and its scan "
+        "Assistant boxes). Above that, a big project's checks can run out of time, and its scan "
         "shows as Incomplete."
     ),
     "Semgrep jobs": (
         "Inside one scan, Semgrep (the code checker) reads this many files at once. A "
-        "higher number helps apps with many files, such as cards split into chunks. It "
+        "higher number helps projects with many files, such as cards split into chunks. It "
         "doesn't help with one big file, and Barkley's own checks of the code still run "
-        "one after another. Downloading the app takes the same time either way. Each "
+        "one after another. Downloading the project takes the same time either way. Each "
         "extra job needs its own memory. With 1 parallel scan, set this to the number of "
         "cores. With more, keep Parallel scans "
         "times this at or below the number of cores."
     ),
     "Memory for scans": (
-        "Barkley allows 1.5 GB for each scan. That covers almost every app: across 6,753 "
-        "Marketplace apps, 18 scans used more, the biggest about 8.5 GB. On Auto, "
+        "Barkley allows 1.5 GB for each scan. That covers almost every project: across 6,753 "
+        "Marketplace projects, 18 scans used more, the biggest about 8.5 GB. On Auto, "
         "another scan starts only when free memory covers 1.5 GB for every running scan, "
         "plus a reserve. The reserve is 2 GB on a machine Home Assistant shares, and 0.5 GB "
         "inside a container with its own memory limit. With a fixed amount, Barkley runs as "
@@ -1338,17 +1365,17 @@ def render_settings(
                                   ("internet", "Reachable from the internet"))])
             + hint)
         + row("Minor items", "Things that touch no password or login and change nothing, "
-              "such as listing user names. Hidden items are counted on each app's page, with "
+              "such as listing user names. Hidden items are counted on each project's page, with "
               "a link to show them.",
               sel("show_minor", "1" if s.show_minor else "0",
                   [("0", "Hide (default)"), ("1", "Show")]))
         + row("Build tool known to be malware", "A tool the developer used to build the "
-              "app is listed as malware. It runs on their machine, not in your home, but it "
+              "project is listed as malware. It runs on their machine, not in your home, but it "
               "could change what ships. How much it counts toward Threat: 7 and up is "
               "found, anything under is possible.",
               sel("build_tool_points", s.build_tool_points,
                   [("2", "2"), ("2.5", "2.5 (default)"), ("3", "3")]))
-        + row("Quiet projects", "An app's page and card say when nothing has been pushed to "
+        + row("Quiet projects", "A project's page and card say when nothing has been pushed to "
               "its project on GitHub for this long. It changes no reading.",
               sel("quiet_months", s.quiet_months,
                   [(n, ("Never say it" if n == 0 else
@@ -1382,8 +1409,8 @@ def render_settings(
                    if watcher.last_test else ""))  # fmt: skip
         check_rows += row("Send notifications to", "Where auto-sniff results go. With "
                           "Disabled nothing is sent; every result is still listed under "
-                          "Auto-sniff activity and on the app's page. Notifications carry "
-                          "only app names, versions, counts, readings and Barkley's own "
+                          "Auto-sniff activity and on the project's page. Notifications carry "
+                          "only project names, versions, counts, readings and Barkley's own "
                           "fixed words.",
                           sel("notify_target", chosen, opts) + test)  # fmt: skip
         check_rows += row("Notify when", "Which results are sent. A sniff that didn't "
@@ -1432,7 +1459,7 @@ def render_settings(
                       + ' <input form="settings" type=number name=ai_minutes min=1 max=60 '
                       f'value="{s.ai_minutes}"'
                       ' class="mins" aria-label="minutes"> minutes')  # fmt: skip
-    check_rows += row("Parallel scans", "How many apps Barkley scans at the same time.",
+    check_rows += row("Parallel scans", "How many projects Barkley scans at the same time.",
                       sel("parallel", s.parallel,
                           [(n, f"{n}{' (default)' if n == defaults.parallel else ''}")
                            for n in settings_mod.CHOICES["parallel"]]))  # fmt: skip
@@ -1452,7 +1479,7 @@ def render_settings(
     used = scancache.size_mb()
     check_rows += row("Cache of code already read", "Barkley remembers what it found in "
                       "each file, matched by the file's content, so it doesn't read the same "
-                      "file twice. That speeds up a new release of an app and Sniff again. New "
+                      "file twice. That speeds up a new release of a project and Sniff again. New "
                       "rules or new scanner tools start a fresh cache. It uses "
                       f"{used:,.0f} MB now.",
                       sel("cache_mb", s.cache_mb,
@@ -1465,8 +1492,8 @@ def render_settings(
         if store_mb is None
         else f" The scan store uses {store_mb:,.{1 if store_mb < 10 else 0}f} MB now."
     )
-    check_rows += row("Versions kept per app", "Each update of an installed app adds a scan "
-                      "of the new version. This is how many versions keep their scans; older "
+    check_rows += row("Versions kept per project", "Each update of an installed project adds a "
+                      "scan of the new version. This is how many versions keep their scans; older "
                       "ones are deleted once a day. The installed version and a waiting "
                       f"update are always kept.{size}",
                       sel("keep_versions", s.keep_versions,
@@ -1549,7 +1576,7 @@ def render_settings(
                 f'class="primary">Save</button>{reset(part)}</div></div></section>')  # fmt: skip
 
     body = (
-        f'<p class="crumb"><a href="{base}/">{ui.icon("back")} All apps</a></p>'
+        f'<p class="crumb"><a href="{base}/">{ui.icon("back")} All integrations and cards</a></p>'
         "<h1>Settings</h1>"
         f"{note}"
         f'<form method=post action="{base}/settings" id="settings" class="setform">{hidden}</form>'
@@ -1638,9 +1665,9 @@ def render_setup(
                      "its environment (HA_TOKEN_FILE or HA_TOKEN). You manage that one. "
                      "Barkley doesn't replace it.</p>")  # fmt: skip
         else:
-            state = ("<p>Barkley needs its own Home Assistant token to list your apps and "
-                     "notify you. Create one now using the login you just did, or paste one you "
-                     "made yourself.</p>")  # fmt: skip
+            state = ("<p>Barkley needs its own Home Assistant token to list your integrations and "
+                     "cards and notify you. Create one now using the login you just did, or paste "
+                     "one you made yourself.</p>")  # fmt: skip
         if error:
             state += f'<div class="banner warn">{e(error, 300)}</div>'
         if bad == "hatoken":
@@ -1734,13 +1761,13 @@ def render_auto_activity(base: str, w: watch.Watcher) -> str:
     )  # fmt: skip
     kept = w.keep_versions_fn()
     kept_text = (
-        "scans of installed apps are kept"
+        "scans of installed projects are kept"
         if kept <= 0
-        else f"installed apps keep the scans of their last {kept} versions"
+        else f"installed projects keep the scans of their last {kept} versions"
     )
     return (
         f'<p class="muted small">{"" if ok else ui.icon("alert", 14, "warn") + " "}'
-        f"{e(diag, 600)}. Scans of apps that "
+        f"{e(diag, 600)}. Scans of projects that "
         f"aren't installed are deleted after {w.age_out_days:g} days; {kept_text}.</p>"
         f"<details><summary>Recent auto-sniffs ({len(w.log())})</summary>{recent}</details>"
     )
@@ -1815,7 +1842,7 @@ def _mode_picker(base: str, sid: int, token: str, mode: str) -> str:
             f'<input type=hidden name=scan value="{sid}">'
             f"<select name=mode>{opts}</select><button>Save</button></form>"
             '<p class="tech">Explain and read code adds an "Explain in context" button to each '
-            "item, port and unknown address. The AI then reads that part of the app's code. "
+            "item, port and unknown address. The AI then reads that part of the project's code. "
             "Every statement it makes has to point to lines that Barkley can confirm. Code is "
             "sent only when you click.</p>")  # fmt: skip
 
@@ -1823,15 +1850,17 @@ def _mode_picker(base: str, sid: int, token: str, mode: str) -> str:
 def _ai_form(base: str, sid: int, token: str, entity: str, state: str, error: str,
              have: dict[str, Any] | None, choices: list[tuple[str, str]] | None = None,
              choices_err: str = "", mode: str = AI_MODE_DEFAULT,
-             readings: list[str] | None = None, since: float = 0.0) -> str:  # fmt: skip
-    """The "Explain this app" control. Nothing is sent until the user clicks.
+             readings: list[str] | None = None, since: float = 0.0,
+             kind: str = "") -> str:  # fmt: skip
+    """The "Explain this integration" (or card) control. Nothing is sent until the user clicks.
     `readings`: ids of this scan's "Explain in context" answers with something shown."""
     picker = _ai_picker(base, sid, token, entity, choices, choices_err)
     if entity:
         picker += _mode_picker(base, sid, token, mode)
     if not entity:
         return (
-            f'<div class="banner mt3"><b>{ui.icon("sparkle", 16)} Explain this app with AI</b>'
+            f'<div class="banner mt3"><b>{ui.icon("sparkle", 16)} '
+            f"Explain this {ui.noun(kind)} with AI</b>"
             '<p class="small mt2">Barkley can ask your Home Assistant\'s '
             "AI to explain these findings in plain words. Choose which AI to use:</p>"
             f"{picker}</div>"
@@ -1840,10 +1869,10 @@ def _ai_form(base: str, sid: int, token: str, entity: str, state: str, error: st
             f'<input type=hidden name=token value="{token}">'
             f'<input type=hidden name=scan value="{sid}">'
             f'<button class="ai">{ui.icon("sparkle", 16)} {{label}}</button></form>')  # fmt: skip
-    note = ('<p class="tech">Explain this app sends what this scan found to the AI provider '
-            f"behind <code>{e(entity, 120)}</code>. It's about a public project and contains "
-            "no Home Assistant data. The AI only explains. It can't change the readings or what "
-            "Barkley found.</p>")  # fmt: skip
+    note = (f'<p class="tech">Explain this {ui.noun(kind)} sends what this scan found to the '
+            f"AI provider behind <code>{e(entity, 120)}</code>. It's about a public project and "
+            "contains no Home Assistant data. The AI only explains. It can't change the readings "
+            "or what Barkley found.</p>")  # fmt: skip
     change = (f"<details><summary>Change which AI explains, or how much "
               f"({e(AI_MODES.get(mode, mode))})</summary>{picker}</details>")  # fmt: skip
     if state == "running":
@@ -1880,7 +1909,7 @@ def _ai_form(base: str, sid: int, token: str, entity: str, state: str, error: st
                 f"{e(str(have.get('created', ''))[:16].replace('T', ' '))} UTC.{incl}{left} It "
                 "can be wrong. It can't change the readings.</p>"
                 + form.replace("{label}", label) + change)  # fmt: skip
-    return form.replace("{label}", "Explain this app") + note + change
+    return form.replace("{label}", f"Explain this {ui.noun(kind)}") + note + change
 
 
 def render_scan(
@@ -1942,13 +1971,13 @@ def render_scan(
                 if it.get("kind") == "dependency" and it.get("unread"):
                     return (f'<p class="small muted">{ui.icon("sparkle")} Explain in context: '
                             "this package's advisory appeared after the code was sniffed, so "
-                            "Barkley hasn't looked for where the app uses "
+                            "Barkley hasn't looked for where the code uses "
                             f"{e(it.get('package'), 120)}. Sniff this version again to include "
                             "that.</p>")  # fmt: skip
                 if it.get("kind") == "dependency":  # nothing of the app's own to read
                     return (f'<p class="small muted">{ui.icon("sparkle")} Explain in context: '
                             "Barkley couldn't find "
-                            f"where the app's own code uses {e(it.get('package'), 120)}, so "
+                            f"where its own code uses {e(it.get('package'), 120)}, so "
                             "there's no code to send. It may come in through another library, "
                             "or a bundle may hide the name.</p>")  # fmt: skip
                 return ""
@@ -1976,8 +2005,11 @@ def render_scan(
         rows,
         name=row.item.name if row else None,
         update=strip + listings.note_html(listing) + _update_box(base, row, token),
-        again=_again_box(base, report, token, sid)
-        + _advisory_line(base, sid, report, store, token, rechecking),
+        # (0.15.1, his ask 2026-11-29) the card: "Sniff again" top right; the footer has
+        # Other versions and Check advisories again, and the advisory notes
+        sniff=_sniff_again(base, report, token),
+        foot_links=_foot_links(base, sid, report, store, token, rechecking),
+        foot_notes=_advisory_notes(base, sid, report, store, rechecking),
         trust=address_block,
         review=report_block(report) if "shown" in report else None,
         ai=have,
@@ -1998,6 +2030,7 @@ def render_scan(
                 if v.get("claims") or v.get("questions")
             ],
             ai_since,
+            kind=str((report.get("target") or {}).get("kind") or ""),
         ),
         refresh=5 if running or rechecking or sniffing else 0,
         deep=deep,
@@ -2019,20 +2052,29 @@ def _scan_url(base: str, sid: int, open_item: str = "", fresh: bool = False) -> 
     return e(url + (f"#ai-{open_item}" if open_item else ""))
 
 
-def _again_box(base: str, report: dict[str, Any], token: str, sid: int = 0) -> str:
-    """Sniff this exact version again (a fresh scan, never the stored one), or pick another."""
+def _sniffable(report: dict[str, Any]) -> tuple[str, str] | None:
+    """(repo, ref) of a scan that can be sniffed again or have its versions listed."""
     t = report.get("target", {})
     repo, ref = t.get("repo"), t.get("ref")
     if not (repo and _REPO.match(str(repo)) and (not ref or _REF.match(str(ref)))):
+        return None
+    return str(repo), str(ref or "")
+
+
+def _sniff_again(base: str, report: dict[str, Any], token: str) -> str:
+    """The card's "Sniff again" button: this exact version, a fresh scan (never the stored
+    one)."""
+    got = _sniffable(report)
+    if got is None:
         return ""
+    repo, ref = got
     return (
-        f'<div class="again small"><form method=post action="{base}/scan">'
+        f'<form method=post action="{base}/scan">'
         f'<input type=hidden name=token value="{token}">'
         f'<input type=hidden name=repo value="{e(repo)}">'
-        f'<input type=hidden name=ref value="{e(ref or "")}">'
-        '<button class="link" title="Runs a fresh scan instead of reusing this one">'
-        "Sniff this version again</button></form>"
-        f'<span class="muted">·</span> {_versions_link(base, repo)}</div>'
+        f'<input type=hidden name=ref value="{e(ref)}">'
+        '<button title="Sniffs this exact version again instead of reusing this scan">'
+        f"{ui.icon('refresh', 16)} Sniff again</button></form>"
     )
 
 
@@ -2046,12 +2088,12 @@ def _utc(iso: str) -> str:
 CURRENT_RULES = __version__
 
 
-def _advisory_line(
-    base: str, sid: int, report: dict[str, Any], store: Store, token: str, busy: bool = False
+def _advisory_notes(
+    base: str, sid: int, report: dict[str, Any], store: Store, busy: bool = False
 ) -> str:
     """When this scan's package advisories were last asked about, from the store: the
-    entry it was re-checked from, the outcome of its own latest re-check, and the text
-    action that asks again. Nothing for a scan that saved no package list."""
+    entry it was re-checked from and the outcome of its own latest re-check, for the
+    card's footer. Nothing for a scan that saved no package list."""
     bits = []
     rc = report.get("recheck")
     if isinstance(rc, dict) and str(rc.get("of", "")).isdigit():
@@ -2075,6 +2117,24 @@ def _advisory_line(
         elif result.startswith("failed"):
             bits.append(f"Barkley couldn't check the advisories again on {when}, so the ones "
                         f"shown are older ({e(result, 200)}).")  # fmt: skip
+    if busy:
+        bits.append(
+            '<span class="dot"></span>Checking its packages against the OSV advisory '
+            "database again…"
+        )
+    return "".join(f"<p>{b}</p>" for b in bits)
+
+
+def _foot_links(
+    base: str, sid: int, report: dict[str, Any], store: Store, token: str, busy: bool = False
+) -> str:
+    """The card footer's actions: Other versions, and Check advisories again when this
+    scan can be re-checked (the rules are current, its package list was saved and no
+    re-check has replaced it)."""
+    out = []
+    if (got := _sniffable(report)) is not None:
+        out.append(_versions_link(base, got[0]))
+    last = store.rechecks().get(sid)
     row = store.get(sid)
     can = (
         row is not None
@@ -2085,25 +2145,15 @@ def _advisory_line(
         and sid in store.has_inputs()
         and not (last and last[1].startswith("changed:"))
     )
-    if busy:
-        bits.append(
-            '<span class="dot"></span>Checking its packages against the OSV advisory '
-            "database again…"
-        )
-    elif can:
-        bits.append(
+    if can and not busy:
+        out.append(
             f'<form method=post action="{base}/recheck">'
             f'<input type=hidden name=token value="{token}">'
             f'<input type=hidden name=scan value="{sid}">'
             '<button class="link" title="Asks OSV again about the packages this scan found. '
             'The code is not fetched or scanned again.">Check advisories again</button></form>'
         )
-    # `.again` is a flex row: each sentence is one item, so links stay inside their text
-    return (
-        '<div class="again small muted">' + "".join(f"<span>{b}</span>" for b in bits) + "</div>"
-        if bits
-        else ""
-    )
+    return "".join(out)
 
 
 def _search_box(base: str, q: str = "", kind: str = "", primary: bool = False) -> str:
@@ -2115,7 +2165,7 @@ def _search_box(base: str, q: str = "", kind: str = "", primary: bool = False) -
     return (
         f'<form method=get action="{base}/search" class="box tools search" role="search">'
         f'<input name=q value="{e(q, 100)}" maxlength=100 required '
-        'placeholder="Find a Marketplace app to sniff before you install it">'
+        'placeholder="Find an integration or card to sniff before you install it">'
         f'<select name=kind>{opts}</select><button class="{"primary" if primary else ""}">'
         "Search</button></form>"
     )
@@ -2133,8 +2183,8 @@ def render_search(
     total: int = 0,
 ) -> bytes:
     out = [
-        f'<p class="crumb"><a href="{base}/">{ui.icon("back")} All apps</a></p>',
-        "<h1>Find an app to sniff</h1>",
+        f'<p class="crumb"><a href="{base}/">{ui.icon("back")} All integrations and cards</a></p>',
+        "<h1>Find an integration or card to sniff</h1>",
         '<p class="muted small">This searches the Marketplace list your Home Assistant already '
         "has. Sniffing checks exactly what the Marketplace would install, without installing "
         "anything.</p>",
@@ -2197,7 +2247,7 @@ def render_versions(
 ) -> bytes:
     """A repo's newest releases, betas included, each with its score or a Sniff button."""
     out = [
-        f'<p class="crumb"><a href="{base}/">{ui.icon("back")} All apps</a></p>',
+        f'<p class="crumb"><a href="{base}/">{ui.icon("back")} All integrations and cards</a></p>',
         f"<h1>Versions of {e(name, 100)}</h1>",
         f'<p class="muted small">{e(repo, 120)} · the {f"{len(releases)} " if releases else ""}'
         "newest releases on GitHub, betas included. Sniffing a version checks exactly what the "
@@ -2249,7 +2299,7 @@ def render_versions(
     if rows:
         out.append('<table class="box">' + "".join(rows) + "</table>")
     elif not error:
-        out.append('<p class="muted">This app has no releases. The Marketplace installs the '
+        out.append('<p class="muted">This project has no releases. The Marketplace installs the '
                    "newest code on its default branch.</p>")  # fmt: skip
         out.append(f"<p>{action(None)}</p>")
     running = any(v in ("running", "queued", "waiting") for v in busy.values())
@@ -2257,7 +2307,7 @@ def render_versions(
                    base=base)  # fmt: skip
 
 
-ISSUES = "https://github.com/SeriesOfTubez/ha-barkley/issues/new"
+ISSUES = "https://github.com/ha-barkley/ha-barkley/issues/new"
 
 
 def issue_url(template: str, **fields: str) -> str:
@@ -2402,7 +2452,8 @@ def render_doctor(
     state = state or {}
     pending = list(state.get("pending") or [])
     running = bool(state.get("running"))
-    out = [f'<p class="crumb"><a href="{base}/">{ui.icon("back")} All apps</a></p>',
+    out = [f'<p class="crumb"><a href="{base}/">{ui.icon("back")} '
+           "All integrations and cards</a></p>",
            "<h1>Diagnostics</h1>",
            f'<p class="muted">This is Barkley {e(__version__)}. Each tool runs on a one-line '
            "sample Barkley writes here, never on scanned code.</p>"]  # fmt: skip
@@ -2502,7 +2553,7 @@ def render_diff(
     title = name or str(frm.get("repo") or "?").rsplit("/", 1)[-1]
     r_from, r_to = readings_of
     out = [
-        f'<p class="crumb"><a href="{base}/">{ui.icon("back")} All apps</a></p>',
+        f'<p class="crumb"><a href="{base}/">{ui.icon("back")} All integrations and cards</a></p>',
         '<section class="box dhead">'
         f"<div><h1>{what}: {e(title, 100)}</h1>"
         f"<div>From {_side_words(base, frm, old)} to {_side_words(base, to, new)} · "
@@ -3010,7 +3061,9 @@ class Panel:
         out = []
         for (sid, item), since in started:
             row = self.store.get(sid)
-            out.append(AiRun(sid, item, since, (row.repo or "") if row else ""))
+            out.append(
+                AiRun(sid, item, since, (row.repo or "") if row else "", row.kind if row else "")
+            )
         return out
 
     def report(self, sid: int) -> dict[str, Any] | None:
@@ -3060,6 +3113,11 @@ class Panel:
         return shown_mod.view(rep, network=s.network, show_minor=show_minor,
                               always=s.show_minor, quiet_months=s.quiet_months,
                               build_tool=float(s.build_tool_points))  # fmt: skip
+
+    def export(self, rep: dict[str, Any]) -> dict[str, Any]:
+        """The raw JSON download: json_report.export with this panel's settings."""
+        s = self._inputs().settings
+        return json_export(rep, network=s.network, build_tool=float(s.build_tool_points))
 
     def overlay_rows(self, rows: list[ScanRow]) -> list[ScanRow]:
         """Index rows with their readings (Store.overlay), from the store's findings index:
@@ -3333,8 +3391,8 @@ class Panel:
                     if m := re.fullmatch(r"/scan/(\d+)(\.json)?", url.path):
                         sid = int(m[1])
                         report = panel.store.report(sid)
-                        if m[2]:
-                            body = json.dumps(report, indent=2).encode()
+                        if m[2]:  # (0.15.1, issue #41) the readings, as the page shows them
+                            body = json.dumps(panel.export(report), indent=2).encode()
                             return self._send(200, body, "application/json")
                         q = urllib.parse.parse_qs(url.query)
                         report = panel.view(report, show_minor=(q.get("minor") or [""])[0] == "1")
@@ -3376,7 +3434,9 @@ class Panel:
                         q = urllib.parse.parse_qs(url.query)
                         m = _REPO.match((q.get("repo") or [""])[0])
                         if not m:
-                            return self._text(HTTPStatus.BAD_REQUEST, "Give the app as owner/repo.")
+                            return self._text(
+                                HTTPStatus.BAD_REQUEST, "Give the project as owner/repo."
+                            )
                         repo = m[1]
                         rel, default, err = panel.releases(repo)
                         tv = panel.worker.tool_version
@@ -3521,6 +3581,7 @@ class Panel:
                         settings_mod.remove_token(panel.store.path, panel.option_token)
                     elif not settings_mod.set_token(panel.store.path, get("value")):
                         return self._redirect(f"{self._base()}{page}bad=token")
+                    panel.worker.token_changed()  # jobs waiting on the rate limit look again
                     return self._redirect(f"{self._base()}{page}saved=1")
                 if path.startswith("/ha-token"):
                     if not panel.standalone:
@@ -3676,7 +3737,7 @@ class Panel:
                     or (path in ("/update", "/installed") and not ref)
                 ):
                     return self._text(
-                        HTTPStatus.BAD_REQUEST, "Give the app as owner/repo, with a tag."
+                        HTTPStatus.BAD_REQUEST, "Give the project as owner/repo, with a tag."
                     )
                 panel.worker.submit(path.lstrip("/"), m[1], ref, to if path == "/update" else None)
                 if path == "/scan" and get("back_to") == "versions":

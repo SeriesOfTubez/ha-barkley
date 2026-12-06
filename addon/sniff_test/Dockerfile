@@ -22,14 +22,14 @@
 # index), so a rebuild gets exactly the image whose Cosign signature was checked;
 # Dependabot offers a newer one as a pull request after a week (.github/dependabot.yml).
 # Keep it the same in both stages and in build.yaml's BASE_IMAGE.
-FROM ghcr.io/home-assistant/base-debian:trixie@sha256:d996c8f8ef0096a1ac3756766149b31b8171afc663068cc192f2bcab20f1b8c9 AS build
+FROM ghcr.io/home-assistant/base-debian:trixie@sha256:a7e1db1748f4b3c2d5c01d680f5f85ab32bfd3a0d320d1a9647e6a74e049ed9e AS build
 
 # TARGETARCH comes from BuildKit (amd64/arm64); the Supervisor passes BUILD_ARCH
 # (amd64/aarch64). Either is enough.
 ARG TARGETARCH
 ARG BUILD_ARCH
 
-ARG SEMGREP_VERSION=1.185.0
+ARG SEMGREP_VERSION=1.187.0
 # (0.15) Semgrep pins mcp==1.29.0 exactly (1.185.0 and 1.187.0 both), which has a high
 # CVE fixed in 1.30.0 (CVE-2026-115563, in the MCP SDK's OAuth client). Barkley only
 # runs `semgrep scan`, never its MCP server, but the image scan fails on it, so uv
@@ -121,7 +121,7 @@ RUN uv venv --python /opt/python/barkley-python /opt/sniff-test \
     && rm -rf /src /tmp/req.txt
 
 # --- the shipped image: base + Python + the trimmed tools ---------------------------
-FROM ghcr.io/home-assistant/base-debian:trixie@sha256:d996c8f8ef0096a1ac3756766149b31b8171afc663068cc192f2bcab20f1b8c9
+FROM ghcr.io/home-assistant/base-debian:trixie@sha256:a7e1db1748f4b3c2d5c01d680f5f85ab32bfd3a0d320d1a9647e6a74e049ed9e
 ARG BUILD_ARCH
 # `upgrade`: the base image is rebuilt less often than Debian ships security fixes
 # (2026-11-13: zlib1g had two high CVEs fixed in trixie-security that the base lacked).

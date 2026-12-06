@@ -52,10 +52,10 @@ _EXCEPT = re.compile(r"^(\s*except\*?\s+)([^:()#]+,[^:()#]+?)(\s*:\s*(?:#.*)?)$"
 # why there is no comparison, in the page's words (ui.compare_html)
 WHY = {
     "offline": "this scan ran without a Home Assistant version to compare with",
-    "not-a-function": "the replacement isn't a function defined in this app",
+    "not-a-function": "the replacement isn't a function defined in this integration",
     "limit": f"Barkley compares at most {MAX_FETCH} Home Assistant files per scan",
     "unreachable": "GitHub didn't hand out Home Assistant's file when this was sniffed",
-    "not-found": "Barkley didn't find the original where the app's import says it is",
+    "not-found": "Barkley didn't find the original where the integration's import says it is",
     "unreadable": "Barkley's parser couldn't read Home Assistant's file",
     "too-long": f"one of the two functions is longer than {MAX_FUNC_LINES} lines",
 }

@@ -7,6 +7,9 @@ files with `ast` (py_resolve: never run, never imported) and decide:
   integration's own (`async_entries(DOMAIN, include_ignore=False)`, the manifest domain
   as a literal, any constant holding it) is no finding. A foreign entry read only for a
   non-secret field (`entry.data.get(CONF_HOST)`, `entry.data["mac"]`) is no finding.
+  (0.15.1) Nor is one whose data or options feed nothing but a yes/no test (`in`,
+  `==`, `isinstance`, a truth test, any()/all()) while the loop keeps only the entry's
+  title or ID.
   Anything else stays. A `DOMAIN` imported from another package is another
   integration's domain (that used to pass as "own").
 - `ha-raw-storage-access`: a path into `.storage` in three levels. Into the app's own
@@ -28,6 +31,7 @@ import ast
 import dataclasses
 import functools
 import json
+import os
 import re
 from collections.abc import Callable
 from importlib import resources
@@ -54,10 +58,10 @@ def _dotted(node: ast.AST) -> str:
 # --- whose config entries ------------------------------------------------------------
 
 
-def _entries_loop(tree: ast.AST, line: int) -> tuple[ast.Call, str] | None:
+def _entries_loop(tree: ast.AST, line: int) -> tuple[ast.Call, str, ast.AST] | None:
     """The innermost loop/comprehension over `….config_entries.async_entries(…)` around
-    `line`, as (the call, the loop variable)."""
-    best: tuple[int, ast.Call, str] | None = None
+    `line`, as (the call, the loop variable, the loop)."""
+    best: tuple[int, ast.Call, str, ast.AST] | None = None
     for n in ast.walk(tree):
         if not isinstance(n, _SPAN) or not (n.lineno <= line <= (n.end_lineno or n.lineno)):
             continue
@@ -76,8 +80,8 @@ def _entries_loop(tree: ast.AST, line: int) -> tuple[ast.Call, str] | None:
             ):
                 size = (n.end_lineno or n.lineno) - n.lineno
                 if best is None or size < best[0]:
-                    best = (size, it, target.id)
-    return (best[1], best[2]) if best else None
+                    best = (size, it, target.id, n)
+    return (best[1], best[2], best[3]) if best else None
 
 
 def _own_domain(res: Resolver, rel: str, call: ast.Call, domain: str | None) -> bool:
@@ -178,6 +182,135 @@ def _only_safe_fields(res: Resolver, rel: str, tree: ast.AST, line: int, var: st
     return True
 
 
+# (0.15.1, #45) A foreign entry read only to answer yes or no: the data or options feed
+# nothing but a test (`in`, `==`, `isinstance`, a truth test, any()/all()) that decides a
+# branch, and the loop keeps nothing of the entry but its title or ID.
+_TEST_OPS = (ast.In, ast.NotIn, ast.Eq, ast.NotEq, ast.Is, ast.IsNot)
+_KEPT_FIELDS = frozenset({"title", "entry_id", "domain", "unique_id"})
+_PICKS = frozenset({"values", "keys", "get"})
+_TEXT_METHODS = frozenset({"strip", "lstrip", "rstrip", "lower", "upper", "casefold"})
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Module)
+
+
+def _decides_a_branch(node: ast.AST, up: dict[ast.AST, ast.AST]) -> bool:
+    """`node` ends in a test that only picks a branch, through not/and/or/any()/all()."""
+    while True:
+        p = up.get(node)
+        if isinstance(p, ast.BoolOp) or (isinstance(p, ast.UnaryOp) and isinstance(p.op, ast.Not)):
+            node = p
+            continue
+        if isinstance(p, ast.If | ast.While | ast.IfExp | ast.Assert) and p.test is node:
+            return True
+        if isinstance(p, ast.comprehension) and node in p.ifs:
+            return True
+        if isinstance(p, ast.GeneratorExp) and p.elt is node:
+            call = up.get(p)
+            if (
+                isinstance(call, ast.Call)
+                and _dotted(call.func) in ("any", "all")
+                and call.args == [p]
+                and not call.keywords
+            ):
+                node = call
+                continue
+        return False
+
+
+def _loads(scope: ast.AST, name: str) -> tuple[list[ast.Name], int]:
+    names = [n for n in ast.walk(scope) if isinstance(n, ast.Name) and n.id == name]
+    stores = sum(1 for n in names if not isinstance(n.ctx, ast.Load))
+    return [n for n in names if isinstance(n.ctx, ast.Load)], stores
+
+
+def _scope(node: ast.AST, up: dict[ast.AST, ast.AST]) -> ast.AST | None:
+    p = up.get(node)
+    while p is not None and not isinstance(p, _SCOPES):
+        p = up.get(p)
+    return p
+
+
+def _only_tested(node: ast.AST, up: dict[ast.AST, ast.AST], depth: int = 0) -> bool:
+    """Everything `node` (entry data, or something picked from it) flows into is a test
+    that decides a branch. Any other use (a call, a return, a store we can't follow)
+    is a no."""
+    if depth > 12:
+        return False
+    p = up.get(node)
+    nxt = depth + 1
+    if isinstance(p, ast.Attribute) and p.value is node:
+        call = up.get(p)
+        if p.attr in ("startswith", "endswith"):
+            return isinstance(call, ast.Call) and call.func is p and _decides_a_branch(call, up)
+        return (
+            isinstance(call, ast.Call)
+            and call.func is p
+            and p.attr in _PICKS | _TEXT_METHODS
+            and not call.keywords
+            and _only_tested(call, up, nxt)
+        )
+    if isinstance(p, ast.Subscript):
+        return p.value is node and _only_tested(p, up, nxt)
+    if isinstance(p, ast.Starred):
+        return isinstance(up.get(p), ast.Tuple | ast.List | ast.Set) and _only_tested(p, up, nxt)
+    if isinstance(p, ast.Tuple | ast.List | ast.Set):
+        return _only_tested(p, up, nxt)
+    if isinstance(p, ast.BinOp):
+        return isinstance(p.op, ast.Add) and _only_tested(p, up, nxt)
+    if isinstance(p, ast.Compare):
+        return all(isinstance(op, _TEST_OPS) for op in p.ops) and _decides_a_branch(p, up)
+    if isinstance(p, ast.Call):
+        return (
+            _dotted(p.func) == "isinstance"
+            and len(p.args) == 2
+            and p.args[0] is node
+            and _decides_a_branch(p, up)
+        )
+    if isinstance(p, ast.comprehension):
+        if p.iter is not node or not isinstance(p.target, ast.Name):
+            return False
+        gen = up.get(p)
+        if gen is None:
+            return False
+        loads, _ = _loads(gen, p.target.id)
+        return all(_only_tested(n, up, nxt) for n in loads)
+    if isinstance(p, ast.Assign):
+        if p.value is not node or len(p.targets) != 1 or not isinstance(p.targets[0], ast.Name):
+            return False
+        scope = _scope(p, up)
+        if scope is None:
+            return False
+        loads, stores = _loads(scope, p.targets[0].id)
+        return stores == 1 and all(_only_tested(n, up, nxt) for n in loads)
+    return _decides_a_branch(node, up)
+
+
+def _only_yes_no(tree: ast.AST, line: int, var: str, loop: ast.AST, field: str) -> bool:
+    """Every `<var>.<field>` on `line` only feeds a yes/no test, and everywhere else in
+    the loop the entry is used only for its title or ID (or its data and options,
+    which their own findings cover)."""
+    up = parents(tree)
+    uses = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Attribute)
+        and n.attr == field
+        and n.lineno == line
+        and isinstance(n.value, ast.Name)
+        and n.value.id == var
+    ]
+    if not uses or not all(_only_tested(n, up) for n in uses):
+        return False
+    for n in ast.walk(loop):
+        if isinstance(n, ast.Name) and n.id == var and isinstance(n.ctx, ast.Load):
+            p = up.get(n)
+            if not (isinstance(p, ast.Attribute) and p.attr in _KEPT_FIELDS | {"data", "options"}):
+                return False
+            gp = up.get(p)
+            if isinstance(gp, ast.Call) and gp.func is p:
+                return False
+    return True
+
+
 def entry_finding_dropped(f: Finding, res: Resolver, domain: str | None) -> bool:
     if f.rule_id not in ENTRY_RULES or not f.file or not f.line:
         return False
@@ -187,8 +320,11 @@ def entry_finding_dropped(f: Finding, res: Resolver, domain: str | None) -> bool
     found = _entries_loop(tree, f.line)
     if found is None:
         return False
-    call, var = found
+    call, var, loop = found
     if _own_domain(res, f.file, call, domain):
+        return True
+    field = "data" if f.rule_id == "ha-foreign-entry-data" else "options"
+    if _only_yes_no(tree, f.line, var, loop, field):
         return True
     return f.rule_id == "ha-foreign-entry-data" and _only_safe_fields(
         res, f.file, tree, f.line, var
@@ -746,7 +882,7 @@ def stored_pickle(f: Finding) -> Finding:
         message=(
             "Decodes data it was handed or kept and loads it with pickle. Pickle can run "
             "code while loading, so whoever can change that data could run code in Home "
-            "Assistant. The data isn't written in the app, so this is not hidden code."
+            "Assistant. The data isn't written in the code, so this is not hidden code."
         ),
     )
 
@@ -1127,8 +1263,860 @@ def _token_check(f: Finding) -> Finding:
         title="Checks login tokens sent to it",
         severity=Severity.LOW,
         message=(
-            "Checks whether a login token or a signed link someone sent to the app is "
+            "Checks whether a login token or a signed link someone sent to it is "
             "valid, and whose it is, the way Home Assistant's own login check does. Only "
             "that is used: the token itself and the key that signs it aren't read."
+        ),
+    )
+
+
+# --- (0.15.1) a webhook that asks for a key ----------------------------------------------
+
+WEBHOOK_RULE = "ha-webhook-remote"
+KEYED_RULE = "ha-webhook-keyed"
+FIXED_RULE = "ha-webhook-fixed-id"
+# a header or query field whose name says it carries a key
+_KEY_NAME = re.compile(r"auth|token|signature|secret|key|password|hmac", re.I)
+_KEY_CALLS = frozenset({"compare_digest", "async_validate_access_token"})
+
+
+def _handler(call: ast.Call, tree: ast.Module) -> ast.AST | None:
+    """The function `webhook.async_register` is given, when it's defined in the same file
+    under a name only one function has."""
+    node = next((k.value for k in call.keywords if k.arg == "handler"), None)
+    if node is None and len(call.args) > 4:
+        node = call.args[4]
+    if isinstance(node, ast.Name):
+        name = node.id
+    elif isinstance(node, ast.Attribute):
+        name = node.attr  # self._handle: a method of a class in this file
+    else:
+        return None
+    defs = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n.name == name
+    ]  # fmt: skip
+    return defs[0] if len(defs) == 1 else None
+
+
+_NO_NAMES: frozenset[str] = frozenset()
+_REQUEST_PARAMS = frozenset({"request", "req"})
+
+
+def _field(node: ast.AST) -> tuple[ast.expr, ast.expr] | None:
+    """(owner, key) of `owner[key]` or `owner.get(key, …)`."""
+    if isinstance(node, ast.Subscript):
+        return node.value, node.slice
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get" and node.args):  # fmt: skip
+        return node.func.value, node.args[0]
+    return None
+
+
+def _request_names(fn: ast.AST) -> set[str]:
+    """The handler's request parameter: `request`/`req`, or the last positional one of a
+    webhook handler (hass, webhook_id, request)."""
+    if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+        return set(_REQUEST_PARAMS)
+    args = [a.arg for a in fn.args.args]
+    out = {a for a in args if a in _REQUEST_PARAMS}
+    if len(args) >= 3 and args[-2] == "webhook_id":
+        out.add(args[-1])
+    return out or set(_REQUEST_PARAMS)
+
+
+def _reads_body(node: ast.expr, req: set[str] | frozenset[str]) -> bool:
+    """`await request.json()` / `.post()` / `.text()` / `.read()`, or `json.loads(…)` or
+    `dict(…)` of one."""
+    if isinstance(node, ast.Await):
+        node = node.value
+    if (
+        isinstance(node, ast.Call)
+        and _dotted(node.func) in ("json.loads", "dict", "orjson.loads")
+        and node.args
+    ):
+        return _reads_body(node.args[0], req)
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("json", "post", "text", "read")
+            and _dotted(node.func.value) in req)  # fmt: skip
+
+
+def _body_base(
+    node: ast.expr, body: frozenset[str] | set[str], req: frozenset[str] | set[str]
+) -> bool:
+    """`data`, `data["a"]`, `data.get("a")`… down to a body name or a body read."""
+    while (got := _field(node)) is not None:
+        node = got[0]
+    return (isinstance(node, ast.Name) and node.id in body) or _reads_body(node, req)
+
+
+def _body_names(fn: ast.AST) -> frozenset[str]:
+    """(0.15.1) Names holding the request's body or a part of it: `data = await
+    request.json()`, then `payload = data["payload"]` and so on (three steps)."""
+    req = _request_names(fn)
+    out: set[str] = set()
+    assigns = [n for n in ast.walk(fn) if isinstance(n, ast.Assign) and len(n.targets) == 1
+               and isinstance(n.targets[0], ast.Name)]  # fmt: skip
+    for _ in range(3):
+        for a in assigns:
+            v = a.value
+            got = _field(v)
+            if _reads_body(v, req) or (got is not None and _body_base(got[0], out, req)):
+                out.add(a.targets[0].id)  # type: ignore[union-attr]
+    return frozenset(out)
+
+
+def _key_field(node: ast.AST, rel: str, res: Resolver, body: frozenset[str] = _NO_NAMES) -> bool:
+    """`request.headers[...]`, `request.headers.get(...)`, `request.query.get(...)` with a
+    name that says it's a key; (0.15.1) or a field of the request's body (`body`, from
+    _body_names) with such a name at any depth: `data["token"]`,
+    `data.get("auth", {}).get("key")`, `(await request.json())["key"]`."""
+    got = _field(node)
+    if got is None:
+        return False
+    owner, arg = got
+    if isinstance(owner, ast.Attribute) and owner.attr in ("headers", "query"):
+        name = res.value(rel, arg) if isinstance(arg, ast.expr) else None
+        return bool(name and _KEY_NAME.search(name))
+    if not _body_base(owner, body, _REQUEST_PARAMS):
+        return False
+    keys = [arg]
+    while (inner := _field(owner)) is not None:
+        owner, k = inner
+        keys.append(k)
+    names = [res.value(rel, k) for k in keys if isinstance(k, ast.expr)]
+    return any(n and _KEY_NAME.search(n) for n in names)
+
+
+def _direct_key_check(
+    node: ast.AST, rel: str, res: Resolver, body: frozenset[str] = _NO_NAMES
+) -> bool:
+    if isinstance(node, ast.Call):
+        fn = node.func
+        attr = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+        base = getattr(fn.value, "id", "") if isinstance(fn, ast.Attribute) else ""
+        return (attr in _KEY_CALLS or (base == "hmac" and attr in ("new", "digest"))
+                or (base == "jwt" and attr == "decode"))  # fmt: skip
+    if isinstance(node, ast.Compare) and all(isinstance(o, ast.Eq | ast.NotEq) for o in node.ops):
+        return any(_key_field(n, rel, res, body) for side in (node.left, *node.comparators)
+                   for n in ast.walk(side))  # fmt: skip
+    return False
+
+
+def _helper(call: ast.Call, rel: str, res: Resolver) -> tuple[str, ast.AST] | None:
+    """A function the handler calls, defined in this file or imported from the
+    integration's own modules, under a name only one function there has."""
+    fn = call.func
+    if isinstance(fn, ast.Name):
+        name = fn.id
+    elif isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id in (
+        "self", "cls"
+    ):  # fmt: skip
+        name = fn.attr
+    else:
+        return None
+    where, orig = rel, name
+    if isinstance(fn, ast.Name) and name in res.imports(rel):
+        mod, orig = res.imports(rel)[name]
+        level = len(mod) - len(mod.lstrip("."))
+        found = res._module_file(rel, level, mod.lstrip(".") or None)
+        if found is None:
+            return None
+        where = found
+    tree = res.tree(where)
+    if tree is None:
+        return None
+    defs = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n.name == orig
+    ]  # fmt: skip
+    return (where, defs[0]) if len(defs) == 1 else None
+
+
+def _is_key_check(node: ast.AST, rel: str, res: Resolver, body: frozenset[str] = _NO_NAMES) -> bool:
+    """A key check in the handler itself, or a call to a helper that has one (one level:
+    `verify_signature(...)`, `self._check_key(...)`)."""
+    if _direct_key_check(node, rel, res, body):
+        return True
+    if isinstance(node, ast.Call) and (h := _helper(node, rel, res)) is not None:
+        where, fn = h
+        inner = _body_names(fn)
+        return any(_direct_key_check(n, where, res, inner) for n in ast.walk(fn))
+    return False
+
+
+def _guards(check: ast.AST, fn: ast.AST, up: dict[ast.AST, ast.AST]) -> list[ast.expr]:
+    """What has to be true for the check to run: the tests of the `if`s it sits under, and
+    what comes before it in an `a and check` test."""
+    out: list[ast.expr] = []
+    node: ast.AST = check
+    while node is not fn and node in up:
+        parent = up[node]
+        if isinstance(parent, ast.If) and node is not parent.test:
+            out.append(parent.test)
+        if isinstance(parent, ast.BoolOp) and isinstance(parent.op, ast.And):
+            i = next(i for i, v in enumerate(parent.values) if v is node)
+            out.extend(parent.values[:i])
+        node = parent
+    return out
+
+
+def _register_call(f: Finding, tree: ast.Module) -> ast.Call | None:
+    calls = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and n.lineno == f.line
+        and isinstance(n.func, ast.Attribute | ast.Name)
+        and (n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id).endswith(
+            "async_register")
+    ]  # fmt: skip
+    return calls[0] if len(calls) == 1 else None
+
+
+def webhook_fixed_id(f: Finding, res: Resolver) -> str | None:
+    """The webhook's address when the code spells it out (a string, a constant, or an
+    f-string of those): anyone who reads the code has it (his call 2026-11-28: "treated the
+    same as a public website with no auth ... a leaked credential")."""
+    if f.rule_id != WEBHOOK_RULE or not f.file or not f.line:
+        return None
+    tree = res.tree(f.file)
+    if tree is None or (call := _register_call(f, tree)) is None:
+        return None
+    node = next((k.value for k in call.keywords if k.arg == "webhook_id"), None)
+    if node is None and len(call.args) > 3:
+        node = call.args[3]
+    if node is None:
+        return None
+    value = res.value(f.file, node)
+    return value or None
+
+
+def webhook_key(f: Finding, res: Resolver) -> str | None:
+    """How the handler of an internet webhook checks a key: "always", "when set" (only
+    when a key is set: `if key:`, `if key and not check(...)`), "some requests" (under any
+    other condition), or None (no check Barkley recognizes, or the handler can't be
+    found)."""
+    if f.rule_id != WEBHOOK_RULE or not f.file or not f.line:
+        return None
+    tree = res.tree(f.file)
+    if tree is None or (call := _register_call(f, tree)) is None:
+        return None
+    if (fn := _handler(call, tree)) is None:
+        return None
+    up = parents(tree)
+    body = _body_names(fn)
+    checks = [n for n in ast.walk(fn) if _is_key_check(n, f.file, res, body)]
+    if not checks:
+        return None
+    best = "some requests"
+    for c in checks:
+        guards = _guards(c, fn, up)
+        if not guards:
+            return "always"
+        if all(_only_set(g) for g in guards):
+            best = "when set"
+    return best
+
+
+# (0.15.1, his rule 2026-11-29) a key written in the code is a leaked credential, like an
+# address written in the code. Shorter strings, or ones with a space, are a format word
+# ("Bearer", "sha256=") rather than a key.
+_MIN_KEY = 8
+_NOT_KEY = re.compile(r"^(?:Bearer|Basic|Token|sha1=|sha256=|sha512=)", re.I)
+
+
+def _class_literal(cls: ast.ClassDef | None, rel: str, name: str, res: Resolver) -> str | None:
+    """`self.X` / `cls.X`: the literal the class that holds the check gives X in its body,
+    when none of its methods assigns `self.X` (a key read from the config entry in
+    __init__ is not in the code)."""
+    if cls is None:
+        return None
+    found = [
+        st.value for st in cls.body
+        if isinstance(st, ast.Assign | ast.AnnAssign) and st.value is not None
+        and any(isinstance(t, ast.Name) and t.id == name
+                for t in (st.targets if isinstance(st, ast.Assign) else [st.target]))
+    ]  # fmt: skip
+    for n in ast.walk(cls):
+        if isinstance(n, ast.Assign | ast.AnnAssign | ast.AugAssign):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            if any(isinstance(t, ast.Attribute) and t.attr == name
+                   and _dotted(t.value) in ("self", "cls") for t in targets):  # fmt: skip
+                return None
+    return _literal(found[0], rel, res) if len(found) == 1 else None
+
+
+def _literal(
+    node: ast.expr | None, rel: str, res: Resolver, depth: int = 0, cls: ast.ClassDef | None = None
+) -> str | None:
+    """The text an expression always is, when the code spells it out: a string or bytes
+    literal, a module or class constant holding one, `"…".encode()` or `b"…".decode()`.
+    None for anything read while the app runs (the config entry, options, secrets, the
+    environment)."""
+    if node is None or depth > 3:
+        return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, bytes):
+        return node.value.decode("latin-1")
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ("encode", "decode")
+    ):
+        return _literal(node.func.value, rel, res, depth + 1, cls)
+    if isinstance(node, ast.Call) and _dotted(node.func) in ("bytes", "str") and node.args:
+        return _literal(node.args[0], rel, res, depth + 1, cls)
+    if isinstance(node, ast.Attribute) and _dotted(node.value) in ("self", "cls"):
+        return _class_literal(cls, rel, node.attr, res)
+    return res.value(rel, node)
+
+
+def _secret(text: str | None) -> bool:
+    return (
+        bool(text)
+        and len(text) >= _MIN_KEY
+        and not any(c.isspace() for c in text)
+        and not _NOT_KEY.match(text)
+    )  # type: ignore[arg-type]
+
+
+def _check_in_code(
+    node: ast.AST,
+    rel: str,
+    res: Resolver,
+    cls: ast.ClassDef | None = None,
+    body: frozenset[str] = _NO_NAMES,
+) -> bool:
+    """A key check whose expected value is written in the code: compare_digest(x, "…"),
+    `request.headers[...] == "…"`, hmac.new(b"…", …), jwt.decode(token, "…", …)."""
+    if isinstance(node, ast.Call):
+        fn = node.func
+        attr = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+        base = getattr(fn.value, "id", "") if isinstance(fn, ast.Attribute) else ""
+        if attr == "compare_digest":
+            return any(_secret(_literal(a, rel, res, 0, cls)) for a in node.args[:2])
+        if base == "hmac" and attr in ("new", "digest"):
+            key = node.args[0] if node.args else next(
+                (k.value for k in node.keywords if k.arg == "key"), None)  # fmt: skip
+            return _secret(_literal(key, rel, res, 0, cls))
+        if base == "jwt" and attr == "decode":
+            key = node.args[1] if len(node.args) > 1 else next(
+                (k.value for k in node.keywords if k.arg == "key"), None)  # fmt: skip
+            return _secret(_literal(key, rel, res, 0, cls))
+        return False
+    if isinstance(node, ast.Compare) and all(isinstance(o, ast.Eq | ast.NotEq) for o in node.ops):
+        sides = [node.left, *node.comparators]
+        if not any(_key_field(n, rel, res, body) for side in sides for n in ast.walk(side)):
+            return False
+        return any(_secret(_literal(side, rel, res, 0, cls)) for side in sides)
+    return False
+
+
+def _owner(fn: ast.AST, up: dict[ast.AST, ast.AST]) -> ast.ClassDef | None:
+    """The class a method is defined in, if any."""
+    parent = up.get(fn)
+    return parent if isinstance(parent, ast.ClassDef) else None
+
+
+def _from_hmac(node: ast.expr) -> bool:
+    """`hmac.new(…)`, or `.hexdigest()` / `.digest()` of one."""
+    while (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ("hexdigest", "digest")
+    ):
+        node = node.func.value
+    return isinstance(node, ast.Call) and _dotted(node.func) in ("hmac.new", "hmac.digest")
+
+
+def _mac_names(fn: ast.AST) -> set[str]:
+    return {t.id for n in ast.walk(fn) if isinstance(n, ast.Assign) and _from_hmac(n.value)
+            for t in n.targets if isinstance(t, ast.Name)}  # fmt: skip
+
+
+def _compares_mac(check: ast.AST, macs: set[str]) -> bool:
+    if not (isinstance(check, ast.Call) and _dotted(check.func).endswith("compare_digest")):
+        return False
+    return any((isinstance(a, ast.Name) and a.id in macs) or _from_hmac(a)
+               for a in check.args[:2])  # fmt: skip
+
+
+def webhook_key_in_code(f: Finding, res: Resolver) -> bool:
+    """(0.15.1, his rule 2026-11-29) Whether every check that always runs compares against
+    a key written in the code, in the handler or in a helper it calls (one level). Then
+    the key is as public as the code: a leaked credential."""
+    if f.rule_id != WEBHOOK_RULE or not f.file or not f.line:
+        return False
+    tree = res.tree(f.file)
+    if tree is None or (call := _register_call(f, tree)) is None:
+        return False
+    if (fn := _handler(call, tree)) is None:
+        return False
+    up = parents(tree)
+    body = _body_names(fn)
+    always = [
+        n for n in ast.walk(fn) if _is_key_check(n, f.file, res, body) and not _guards(n, fn, up)
+    ]
+    # compare_digest(mac, sent) where mac comes from hmac.new(key, …): the hmac call is
+    # where the key is, so that comparison says nothing about it
+    macs = _mac_names(fn)
+    always = [c for c in always if not _compares_mac(c, macs)]
+    if not always:
+        return False
+    owner = _owner(fn, up)
+    for c in always:
+        if _check_in_code(c, f.file, res, owner, body):
+            continue
+        if isinstance(c, ast.Call) and (h := _helper(c, f.file, res)) is not None:
+            where, helper = h
+            htree = res.tree(where)
+            hcls = _owner(helper, parents(htree)) if htree is not None else None
+            inner = _body_names(helper)
+            checks = [n for n in ast.walk(helper) if _direct_key_check(n, where, res, inner)]
+            if checks and all(_check_in_code(n, where, res, hcls, inner) for n in checks):
+                continue
+        return False
+    return True
+
+
+def _only_set(test: ast.expr) -> bool:
+    """`if key:`, `if data["key"]:`, `if cfg.get("key"):`, `if self.key:`: is a key set."""
+    if isinstance(test, ast.Name | ast.Attribute | ast.Subscript):
+        return True
+    return (isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute)
+            and test.func.attr == "get")  # fmt: skip
+
+
+def keyed_webhook(
+    f: Finding, how: str | None, fixed: str | None = None, key_in_code: bool = False
+) -> Finding:
+    """`how` from webhook_key(): "always" becomes ha-webhook-keyed (a key protects it even
+    when its address is in the code), unless that key is written in the code
+    (`key_in_code`, webhook_key_in_code): then it's ha-webhook-fixed-id, a leaked
+    credential. Otherwise an address spelled out in the code (`fixed`) becomes
+    ha-webhook-fixed-id; a key checked only when one is set, or on some requests, is said
+    in the message."""
+    if how == "always" and key_in_code:
+        return dataclasses.replace(
+            f,
+            rule_id=FIXED_RULE,
+            title="Webhook key is in its code",
+            severity=Severity.MEDIUM,
+            message=(
+                "Has a webhook that can be reached from the internet. It checks a key, but "
+                "the key is written in its code, so anyone who reads the code has it, like a "
+                "leaked password."
+            ),
+        )
+    if how == "always":
+        return dataclasses.replace(
+            f,
+            rule_id=KEYED_RULE,
+            title="Accepts messages from the internet with a key",
+            message=(
+                "Has a webhook that can be reached from the internet. It needs a key, so "
+                "the link alone isn't enough."
+            ),
+        )
+    notes = {"when set": " It only checks a key if you set one.",
+             "some requests": " It only checks a key some of the time."}  # fmt: skip
+    words = notes.get(how or "", "")
+    if fixed is not None:
+        return dataclasses.replace(
+            f,
+            rule_id=FIXED_RULE,
+            title="Webhook address is in its code",
+            severity=Severity.MEDIUM,
+            message=(
+                "Has a webhook that can be reached from the internet, and its address is "
+                "written in its code. Anyone who reads the code can use it, like a leaked "
+                "password." + words
+            ),
+        )
+    return dataclasses.replace(f, message=f"{f.message}{words}")
+
+
+# --- (0.15.1, #44) a login-free view that only serves the app's own files ------------------
+
+VIEW_RULE = "ha-unauth-view"
+STATIC_RULE = "ha-unauth-static"
+_SERVE_METHODS = frozenset({"get", "head"})
+_ALL_METHODS = _SERVE_METHODS | {"post", "put", "patch", "delete", "options"}
+_NOT_FOUND = re.compile(r"(?:^|\.)HTTP(?:NotFound|Forbidden|BadRequest|Gone)$")
+_WRITE_ATTRS = frozenset({"write_text", "write_bytes", "symlink_to", "hardlink_to", "rename",
+                          "replace", "touch", "link_to"})  # fmt: skip
+_WRITE_CALLS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
+                          "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link",
+                          "copy", "copy2", "copyfile", "copytree", "move", "symlink"})  # fmt: skip
+_PLAIN_PART = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$")
+
+
+def _assigned(body: list[ast.stmt]) -> dict[str, list[ast.expr]]:
+    """Every value each plain name is given in `body` (not inside nested functions)."""
+    out: dict[str, list[ast.expr]] = {}
+    for node in body:
+        for sub in (
+            ast.walk(node) if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else ()
+        ):
+            if isinstance(sub, ast.Assign):
+                for t in sub.targets:
+                    if isinstance(t, ast.Name):
+                        out.setdefault(t.id, []).append(sub.value)
+            elif isinstance(sub, ast.AnnAssign | ast.AugAssign) and isinstance(
+                sub.target, ast.Name
+            ):
+                out.setdefault(sub.target.id, []).append(sub.value or sub.target)
+    return out
+
+
+def _one(names: dict[str, list[ast.expr]], name: str) -> ast.expr | None:
+    values = names.get(name) or []
+    return values[0] if len(values) == 1 else None
+
+
+def _package_dir(
+    node: ast.expr, here: Path, consts: dict[str, list[ast.expr]], depth: int = 0
+) -> Path | None:
+    """A folder written in the code as a fixed place next to this file: `Path(__file__).parent`
+    (or `.resolve().parent`, `os.path.dirname(__file__)`) and plain names after it, or a
+    module constant holding one. None for anything else (a setting, hass.config.path…)."""
+    if depth > 4:
+        return None
+    if isinstance(node, ast.Name):
+        v = _one(consts, node.id)
+        return _package_dir(v, here, consts, depth + 1) if v is not None else None
+    if isinstance(node, ast.Attribute) and node.attr == "parent":
+        inner = node.value
+        if isinstance(inner, ast.Call) and _dotted(inner.func).endswith("resolve"):
+            inner = inner.func.value if isinstance(inner.func, ast.Attribute) else inner
+        if (
+            isinstance(inner, ast.Call)
+            and _dotted(inner.func) in ("Path", "pathlib.Path")
+            and len(inner.args) == 1
+            and _dotted(inner.args[0]) == "__file__"
+        ):
+            return here
+        up = _package_dir(node.value, here, consts, depth + 1)
+        return None if up is None else up.parent
+    if (
+        isinstance(node, ast.Call)
+        and _dotted(node.func) in ("os.path.dirname", "dirname")
+        and len(node.args) == 1
+        and _dotted(node.args[0]) == "__file__"
+    ):
+        return here
+    if (
+        isinstance(node, ast.Call)
+        and _dotted(node.func) in ("Path", "pathlib.Path")
+        and len(node.args) == 1
+        and not isinstance(node.args[0], ast.Constant)
+    ):
+        return _package_dir(node.args[0], here, consts, depth + 1)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        base = _package_dir(node.left, here, consts, depth + 1)
+        part = node.right
+        if base is not None and isinstance(part, ast.Constant) and isinstance(part.value, str):
+            return _joined_plain(base, [part.value])
+        return None
+    if isinstance(node, ast.Call) and _dotted(node.func) in ("os.path.join", "join") and node.args:
+        base = _package_dir(node.args[0], here, consts, depth + 1)
+        rest = node.args[1:]
+        if base is not None and all(isinstance(a, ast.Constant) and isinstance(a.value, str)
+                                    for a in rest):  # fmt: skip
+            return _joined_plain(base, [a.value for a in rest])  # type: ignore[attr-defined]
+    return None
+
+
+def _joined_plain(base: Path, parts: list[str]) -> Path | None:
+    out = base
+    for p in parts:
+        for seg in p.split("/"):
+            if not _PLAIN_PART.fullmatch(seg) or seg in (".", ".."):
+                return None
+            out = out / seg
+    return out
+
+
+_Names = dict[str, list[ast.expr]]
+
+
+def _served(
+    node: ast.expr, here: Path, local: _Names, consts: _Names, params: set[str]
+) -> tuple[Path, str, str] | None:
+    """(folder, the parameter, the name holding the path) for `FOLDER / param`,
+    `os.path.join(FOLDER, param)` or `FOLDER.joinpath(param)`, directly or in one name."""
+    holder = ""
+    if isinstance(node, ast.Name) and node.id not in params:
+        holder = node.id
+        v = _one(local, node.id)
+        if v is None:
+            return None
+        node = v
+    folder = param = None
+    if (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Div)
+        and isinstance(node.right, ast.Name)
+    ):
+        folder, param = node.left, node.right.id
+    elif (
+        isinstance(node, ast.Call)
+        and len(node.args) == 2
+        and isinstance(node.args[1], ast.Name)
+        and _dotted(node.func) in ("os.path.join", "join")
+    ):
+        folder, param = node.args[0], node.args[1].id
+    elif (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "joinpath"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+    ):
+        folder, param = node.func.value, node.args[0].id
+    if folder is None or param not in params:
+        return None
+    where = _package_dir(folder, here, {**consts, **local})
+    return (where, param, holder) if where is not None else None
+
+
+def _stops(body: list[ast.stmt]) -> bool:
+    """The branch ends the request: its last statement returns or raises."""
+    return bool(body) and isinstance(body[-1], ast.Return | ast.Raise)
+
+
+def _guard(test: ast.expr, param: str, holder: str) -> bool:
+    """A test that refuses a name leaving the folder: `Path(p).name != p`,
+    `os.path.basename(p) != p`, `path.parent != FOLDER`, `not path.is_relative_to(…)`."""
+    for node in ast.walk(test):
+        if (
+            isinstance(node, ast.Compare)
+            and len(node.ops) == 1
+            and isinstance(node.ops[0], ast.NotEq)
+        ):
+            sides = [node.left, node.comparators[0]]
+            names = {s.id for s in sides if isinstance(s, ast.Name)}
+            for s in sides:
+                if (
+                    isinstance(s, ast.Attribute)
+                    and s.attr == "name"
+                    and isinstance(s.value, ast.Call)
+                    and _dotted(s.value.func) in ("Path", "pathlib.Path", "PurePath")
+                    and s.value.args
+                    and _dotted(s.value.args[0]) == param
+                    and param in names
+                ):
+                    return True
+                if (
+                    isinstance(s, ast.Call)
+                    and _dotted(s.func) in ("os.path.basename", "basename")
+                    and s.args
+                    and _dotted(s.args[0]) == param
+                    and param in names
+                ):
+                    return True
+                if (
+                    holder
+                    and isinstance(s, ast.Attribute)
+                    and s.attr == "parent"
+                    and _dotted(s.value) == holder
+                ):
+                    return True
+        if (
+            holder
+            and isinstance(node, ast.UnaryOp)
+            and isinstance(node.op, ast.Not)
+            and isinstance(node.operand, ast.Call)
+            and isinstance(node.operand.func, ast.Attribute)
+            and node.operand.func.attr == "is_relative_to"
+            and holder in _dotted(node.operand.func)
+        ):
+            return True
+    return False
+
+
+def _not_found(node: ast.expr | None) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    if _NOT_FOUND.search(_dotted(node.func)):
+        return True
+    return _dotted(node.func).endswith("Response") and any(
+        k.arg == "status" and isinstance(k.value, ast.Constant) and k.value.value in (403, 404)
+        for k in node.keywords
+    )
+
+
+def _handler_serves(fn: ast.AsyncFunctionDef | ast.FunctionDef, here: Path,
+                    consts: dict[str, list[ast.expr]]) -> Path | None:  # fmt: skip
+    """The folder a handler serves from, when every return is a FileResponse of
+    FOLDER / <its URL parameter> or a not-found, and a guard before it stops any name that
+    would leave the folder. None otherwise."""
+    params = {a.arg for a in fn.args.args[2:]} | {a.arg for a in fn.args.kwonlyargs}
+    local = _assigned(fn.body)
+    if any(isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda)
+           for n in ast.walk(fn) if n is not fn):  # fmt: skip
+        return None
+    folders: set[Path] = set()
+    served: list[tuple[int, str, str]] = []
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Return):
+            continue
+        if _not_found(node.value):
+            continue
+        v = node.value
+        if isinstance(v, ast.Name):  # response = web.FileResponse(…); headers set; return it
+            v = _one(local, v.id)
+        if not (isinstance(v, ast.Call) and _dotted(v.func).endswith("FileResponse")):
+            return None
+        arg = _arg(v, 0, "path")
+        if (
+            isinstance(arg, ast.Call)
+            and _dotted(arg.func) in ("str", "os.fspath")
+            and len(arg.args) == 1
+        ):
+            arg = arg.args[0]  # str(path) is the same path
+        got = _served(arg, here, local, consts, params) if arg is not None else None
+        if got is None:
+            return None
+        folders.add(got[0])
+        served.append((node.lineno, got[1], got[2]))
+    if len(folders) != 1 or not served:
+        return None
+    for line, param, holder in served:
+        ok = any(
+            isinstance(n, ast.If) and n.lineno < line and _stops(n.body)
+            and _guard(n.test, param, holder)
+            for n in ast.walk(fn)
+        )  # fmt: skip
+        if not ok:
+            return None
+    return folders.pop()
+
+
+def _mentions(node: ast.AST, names: set[str], words: set[str]) -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name) and sub.id in names:
+            return True
+        if (
+            isinstance(sub, ast.Constant)
+            and isinstance(sub.value, str)
+            and any(w in sub.value for w in words)
+        ):
+            return True
+    return False
+
+
+_OPEN_CALLS = frozenset({"open", "io.open", "aiofiles.open", "os.open", "codecs.open"})
+
+
+def _arg(call: ast.Call, i: int, kw: str) -> ast.expr | None:
+    if len(call.args) > i:
+        return call.args[i]
+    return next((k.value for k in call.keywords if k.arg == kw), None)
+
+
+def _may_write(mode: ast.expr | None, how: str) -> bool:
+    """Whether an open() may write: any mode but a plain read one. `os.open` takes flags."""
+    if how == "os.open":
+        return not (mode is not None and _dotted(mode) in ("os.O_RDONLY", "O_RDONLY"))
+    if mode is None:
+        return False
+    return not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)
+                and set(mode.value) <= set("rbt"))  # fmt: skip
+
+
+def _writes_into(res: Resolver, names: set[str], words: set[str]) -> bool:
+    """Whether any of the integration's code writes, copies, moves or links a file whose
+    path mentions the served folder: its constant, `__file__`, or the folder's name. A
+    write whose path is a name given such a value in the same function counts too."""
+    files = sorted(p for p in res.root.rglob("*.py") if p.is_file())[:500]
+    for p in files:
+        tree = res.tree(str(p.relative_to(res.root)))
+        if tree is None:
+            continue
+        for fn in [tree, *(n for n in ast.walk(tree)
+                           if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef))]:  # fmt: skip
+            local = _assigned(fn.body)
+            seeds = names | {"__file__"}
+            tainted = set(names) | {
+                k for k, vs in local.items() if any(_mentions(v, seeds, words) for v in vs)
+            }
+            for node in ast.walk(fn):
+                targets: list[ast.AST] = []
+                if isinstance(node, ast.Attribute) and node.attr in _WRITE_ATTRS:
+                    targets.append(node.value)
+                elif isinstance(node, ast.Call):
+                    name = _dotted(node.func)
+                    if name in _WRITE_CALLS:
+                        targets.extend(node.args)
+                    elif name in _OPEN_CALLS and node.args:
+                        if _may_write(_arg(node, 1, "mode"), name):
+                            targets.append(node.args[0])
+                    elif (
+                        isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "open"
+                        and _may_write(_arg(node, 0, "mode"), "path.open")
+                    ):
+                        targets.append(node.func.value)
+                if any(_mentions(t, tainted | {"__file__"}, words) for t in targets):
+                    return True
+    return False
+
+
+def static_view(f: Finding, res: Resolver, skipped_links: list[str]) -> Finding | None:
+    """(0.15.1, #44) An `ha-unauth-view` that only serves the app's own files becomes
+    `ha-unauth-static` (info, never counted in Exposure). All of these must hold, or the
+    finding stays as it is:
+    - the view answers GET (and HEAD) only, and every answer is a FileResponse of
+      FOLDER / <a URL parameter>, or a not-found;
+    - FOLDER is a fixed place inside the integration, worked out from `__file__` in the
+      code (never a setting or Home Assistant's config folder);
+    - before it serves, the handler stops a name that would leave the folder;
+    - nothing in the integration writes, copies, moves or links a file into that folder
+      (a secret copied there would be served without a login);
+    - the repository had no symbolic link in that folder (Barkley skips links when it
+      unpacks a repo, but Home Assistant would follow one)."""
+    if f.rule_id != VIEW_RULE or not f.file or not f.line:
+        return None
+    tree = res.tree(f.file)
+    if tree is None:
+        return None
+    cls = next((n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)
+                and (n.lineno == f.line or any(d.lineno == f.line for d in n.decorator_list))),
+               None)  # fmt: skip
+    if cls is None:
+        return None
+    methods = [n for n in cls.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+               and n.name in _ALL_METHODS]  # fmt: skip
+    if not methods or any(m.name not in _SERVE_METHODS for m in methods):
+        return None
+    here = (res.root / f.file).resolve().parent
+    consts = _assigned([*tree.body, *cls.body])
+    found = {_handler_serves(m, here, consts) for m in methods}
+    folder = found.pop() if len(found) == 1 else None
+    if folder is None:
+        return None
+    try:
+        folder.resolve().relative_to(res.root)
+    except ValueError:
+        return None
+    for link in skipped_links:
+        if Path(os.path.realpath(link)).is_relative_to(folder.resolve()):
+            return None
+    names = {
+        k for k, vs in consts.items() if any(_package_dir(v, here, consts) == folder for v in vs)
+    }
+    if _writes_into(res, names, {folder.name}):
+        return None
+    rel = folder.resolve().relative_to(res.root)
+    return dataclasses.replace(
+        f,
+        rule_id=STATIC_RULE,
+        title="Serves its own files without a login",
+        severity=Severity.INFO,
+        message=(
+            f"A page that opens without logging in to Home Assistant, but only hands out the "
+            f"files in its own folder ({rel}/), the same files that come with the integration. It "
+            "refuses any name that would leave that folder, and nothing in the integration writes "
+            "into it. Browsers load a dashboard card's or panel's code without the login, "
+            "which is why integrations do this."
         ),
     )

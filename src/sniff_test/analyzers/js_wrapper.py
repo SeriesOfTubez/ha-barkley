@@ -175,7 +175,9 @@ _IMPORT = re.compile(r"""import\s*+\{([^}]*)\}\s*+from\s*+["'](\.{1,2}/[^"']+)["
 _NS_IMPORT = re.compile(r"""import\s*+\*\s*+as\s++[\w$]+\s++from\s*+["'](\.{1,2}/[^"']+)["']""")
 _DYN_IMPORT = re.compile(r"""import\s*+\(\s*+["'`](\.{1,2}/[^"'`]+)""")
 _REEXPORT = re.compile(r"""export\s*+(?:\*|\{[^}]*\})\s*+from\s*+["'](\.{1,2}/[^"']+)["']""")
-_ESM = re.compile(r"^[ \t]*+(?:import\s*+[\w{*\"']|export\s)", re.M)
+# (0.15.1) also `export{…}` / `export*` with no space, as bundlers write it, at the start
+# of a line or after a `;` or `}` (a classic script can't have one: it doesn't parse)
+_ESM = re.compile(r"(?:^|[;}])[ \t]*+(?:import\s*+[\w{*\"']|export\s|export[{*])", re.M)
 
 
 def _resolve(root: Path, frm: Path, spec: str) -> Path | None:
@@ -360,12 +362,97 @@ def visible(text: str, at: int) -> str:
     return _blank(text, _functions(text), at)
 
 
+# (0.15.1) Two things the fingerprint tokenizer reads as text, which made braces pair wrong
+# and one method's body run over the next twenty (a real voice card):
+# - a regex literal: the quote in `/["'»)]*$/` opened a string. A "/" starts one where a
+#   value can't end: at the start, after an operator or an opening bracket, `}` or a
+#   keyword like `return`; after a name, a number, a string, `)` or `]` it divides.
+# - a template literal inside another's `${…}`: its first backtick closed the outer one.
+#   Template text is read up to "`" or "${", the code inside `${…}` as code, and the "}"
+#   that closes it goes back to the template.
+# The fingerprint tokenizer is left as it is, so finding fingerprints don't change.
+_RE_LITERAL = re.compile(r"/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*+\]|[^/\\\n\[])++/[A-Za-z]*+")
+_RE_AFTER = frozenset(
+    "return typeof case in of delete void throw new else do instanceof yield await".split()
+)
+
+
+def _template_text(text: str, pos: int) -> tuple[int, bool]:
+    """From `pos` inside a template's text: where the text ends, and whether a `${` (True)
+    or the closing backtick (False) ends it."""
+    i, n = pos, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c == "`":
+            return i + 1, False
+        elif c == "$" and text.startswith("${", i):
+            return i + 2, True
+        else:
+            i += 1
+    return n, False
+
+
+@functools.lru_cache(maxsize=4)
+def _js_parsed(text: str) -> tuple[list[tuple[str, str, int]], dict[int, int]]:
+    """fingerprint._parsed, with regex literals and nested template literals read right
+    (see above). Template text is a "str" token, a regex literal a "re" token."""
+    from sniff_test.report.fingerprint import _TOKEN
+
+    toks: list[tuple[str, str, int]] = []
+    open_: list[bool] = []  # per open "{" or "${": True for a template's "${"
+    pos, n = 0, len(text)
+    prev: tuple[str, str, int] | None = None
+    while pos < n:
+        c = text[pos]
+        if c == "`" or (c == "}" and open_ and open_[-1]):
+            if c == "}":
+                open_.pop()
+            end, more = _template_text(text, pos + 1)
+            toks.append(("str", text[pos:end], pos))
+            prev = ("p", "(", pos) if more else toks[-1]  # after "${" a value starts
+            if more:
+                open_.append(True)
+            pos = end
+            continue
+        if c == "/" and (
+            prev is None
+            or (prev[0] == "p" and prev[1] not in (")", "]"))
+            or (prev[0] == "id" and prev[1] in _RE_AFTER)
+        ):
+            r = _RE_LITERAL.match(text, pos)
+            if r is not None:
+                prev = ("re", r.group(0), pos)
+                toks.append(prev)
+                pos = r.end()
+                continue
+        m = _TOKEN.match(text, pos)
+        if m is None:  # can't happen: the pattern ends with "any character"
+            break
+        kind = m.lastgroup or "other"
+        if kind not in ("ws", "c1", "c2"):
+            prev = (kind, m.group(0), pos)
+            toks.append(prev)
+            if prev[1] == "{":
+                open_.append(False)
+            elif prev[1] == "}" and open_:
+                open_.pop()
+        pos = m.end()
+    stack: list[int] = []
+    pairs: dict[int, int] = {}
+    for i, (_k, v, _o) in enumerate(toks):
+        if v == "{":
+            stack.append(i)
+        elif v == "}" and stack:
+            pairs[stack.pop()] = i
+    return toks, pairs
+
+
 def _functions(text: str) -> list[tuple[int, int, int]]:
     """Every function body in `text` as (body start, body end, cut start): the `{…}`
     after `)` or `=>`, cut from its parameter list on."""
-    from sniff_test.report.fingerprint import _parsed
-
-    toks, braces = _parsed(text)
+    toks, braces = _js_parsed(text)
     parens: dict[int, int] = {}
     stack: list[int] = []
     for i, (_k, v, _o) in enumerate(toks):
@@ -616,6 +703,9 @@ class _HaContext:
         # must then pass a value that is that (`_helper_safe`).
         self.assume = assume
         self.used: dict[str, str] = {}
+        # (0.15.1) the app and file the text is from, for Assist's own speech address
+        # (`_assist_tts`); None where only the text is known
+        self.src: tuple[_Index, Path] | None = None
 
     def encloses(self, pos: int) -> bool:
         """Is the block that holds offset `pos` still open at the use? (Counted once per
@@ -720,6 +810,21 @@ def _assignments(name: str, ctx: _HaContext) -> list[str] | None:
     return values
 
 
+# (0.15.1, from a report) Babel writes a template literal `${a}/x` as "".concat(a, "/x")
+_EMPTY_CONCAT = re.compile(r"""^(["'])\1\s*+\.concat\s*+\(""")
+
+
+def _empty_concat(expr: str) -> str | None:
+    """`"".concat(a, b, …)` as `a + b + …`, the same string; None for anything else."""
+    if (m := _EMPTY_CONCAT.match(expr)) is None or _closing(expr, m.end() - 1) != len(expr) - 1:
+        return None
+    inner = expr[m.end() : -1]
+    cuts = _scan_top(inner, ",")
+    starts, ends = [0, *(c + 1 for c in cuts)], [*cuts, len(inner)]
+    parts = [inner[a:b].strip() for a, b in zip(starts, ends, strict=True)]
+    return " + ".join(parts) if parts and all(parts) else None
+
+
 def _ha_url(expr: str, ctx: _HaContext, depth: int = 0) -> bool:
     """Does the URL `expr` stay on Home Assistant's own origin, every way it can be built?"""
     ctx.steps += 1
@@ -728,6 +833,8 @@ def _ha_url(expr: str, ctx: _HaContext, depth: int = 0) -> bool:
     expr = _unwrap(expr)
     if expr in ('""', "''", "``") or _SAFE_START.match(expr):
         return True
+    if (joined := _empty_concat(expr)) is not None:
+        return _ha_url(joined, ctx, depth + 1)
     q = _scan_top(expr, "?")
     if q and not expr.startswith("?", q[0] + 1) and not expr.startswith(".", q[0] + 1):
         colon = [c for c in _scan_top(expr, ":") if c > q[0]]
@@ -908,6 +1015,8 @@ def _ha_base(expr: str, ctx: _HaContext, depth: int) -> bool:
         return _path_after_origin(expr[m.end() :])
     if (h := _hass_url(expr, ctx, depth)) is not None:
         return h
+    if (m := _TTS_URL.match(expr)) is not None:
+        return _assist_tts(m.group(1), ctx)
     if _guarded(expr, ctx):
         return True
     if _IDENT.match(expr):
@@ -971,9 +1080,7 @@ def _origin_rx(subject: str, ops: str) -> str:
 @functools.lru_cache(maxsize=4)
 def _code_ids(text: str) -> frozenset[int]:
     """Offsets where a name starts in code (not in a comment or a string)."""
-    from sniff_test.report.fingerprint import _parsed
-
-    toks, _pairs = _parsed(text)
+    toks, _pairs = _js_parsed(text)
     return frozenset(o for k, _v, o in toks if k == "id")
 
 
@@ -1498,12 +1605,13 @@ def _around(index: _Index, path: Path, at: int) -> tuple[_Fn | None, frozenset[s
 
 def _helper_url(index: _Index, path: Path, text: str, arg: str, at: int) -> bool:
     fn, params = _around(index, path, at)
-    if fn is None or not params:
+    ctx = _HaContext(text, at, (fn.start, fn.end, fn.params_text) if fn else None, params)
+    ctx.src = (index, path)
+    if not _ha_url(arg, ctx):
         return False
-    ctx = _HaContext(text, at, (fn.start, fn.end, fn.params_text), params)
-    if not _ha_url(arg, ctx) or not ctx.used:
-        return False
-    return _helper_safe(index, path, fn, ctx.used, 1, [_HELPER_BUDGET])
+    if not ctx.used:
+        return True  # (0.15.1) proven on its own: Assist's speech address in its callback
+    return fn is not None and _helper_safe(index, path, fn, ctx.used, 1, [_HELPER_BUDGET])
 
 
 def _helper_safe(
@@ -1523,19 +1631,27 @@ def _helper_safe(
     if _module_escapes(index, path):
         return False
     calls = 0
-    for f in _helper_scope(index, path, name):
+    callers = _helper_callers(index, path, name)
+    if callers is None:
+        return False
+    pairs, by_string = callers
+    for f, local in pairs:
         text = index.text(f)
         ids = _code_ids(text)
-        for m in re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", text):
+        for m in re.finditer(rf"(?<![\w$]){re.escape(local)}(?![\w$])", text):
             pos = m.start()
             if pos not in ids:
                 continue  # in a comment or a string ("name" in `obj["name"]` is below)
             budget[0] -= 1
             if budget[0] < 0:
                 return False
-            kind = _use(text, pos, name)
+            kind = _use(text, pos, local)
             if kind in ("definition", "import"):
                 continue
+            if _foreign_import(text, pos, local, path):
+                continue  # (0.15.1) another module's export of that name, renamed here
+            if not by_string and f == path and _export_entry(text, pos, local):
+                continue  # (0.15.1) the export whose importers are followed
             if kind != "call":
                 return False
             calls += 1
@@ -1546,10 +1662,16 @@ def _helper_safe(
                 if i >= len(args):
                     return False
                 a = _arg_text(text, args[i])
+                if mode == "assist":
+                    # (0.15.1) the event itself, straight from Assist's own pipeline
+                    if not _assist_call(index, f, text, pos, local, a):
+                        return False
+                    continue
                 if _text_safe(a, index, f):
                     continue
                 fn_t = (caller.start, caller.end, caller.params_text) if caller else None
                 ctx = _HaContext(text, args[i][0], fn_t, cparams)
+                ctx.src = (index, f)
                 ok = _rel(a, ctx, 0) if mode == "path" else _ha_url(a, ctx)
                 if not ok:
                     return False
@@ -1559,6 +1681,7 @@ def _helper_safe(
                     return False
                 if (caller.start, f) == (fn.start, path) and all(
                     q in fn.params
+                    and m2 != "assist"
                     and fn.params.index(q) in need
                     and (need[fn.params.index(q)] == "path" or m2 == "url")
                     for q, m2 in ctx.used.items()
@@ -1568,7 +1691,7 @@ def _helper_safe(
                     index, f, caller, ctx.used, depth + 1, budget
                 ):
                     return False
-        if re.search(rf"[\"'`]{re.escape(name)}[\"'`]", text):
+        if by_string and re.search(rf"[\"'`]{re.escape(local)}[\"'`]", text):
             return False  # `obj["name"](…)`: called by a name built at run time
     # No call in the app: whatever calls it isn't in the app (the browser, Home Assistant
     # or another page), so what it passes isn't known.
@@ -1622,6 +1745,33 @@ _NEW_BEFORE = re.compile(r"(?<![\w$])new\s++$")
 _DOT_BEFORE = re.compile(r"\.\s*+$")
 _BLOCK_AFTER = re.compile(r"\A\s*+\{")
 _LIST_AFTER = re.compile(r"\A\s*+[,}]")
+_RENAMED_AFTER = re.compile(r"\A\s++as\s++[A-Za-z_$][\w$]*+\s*+[,}]")
+_IMPORT_BEFORE = re.compile(r"(?<![\w$])import\s*+(?:type\s++)?\{[^{}]{0,2000}$")
+_FROM_AFTER = re.compile(r"""(?<=\})\s*+from\s*+["']([^"'\n]{1,500})["']""")
+
+
+def _foreign_import(text: str, pos: int, name: str, path: Path) -> bool:
+    """(0.15.1) `import { name as other } from "./chunk.js"`, where that file isn't the
+    helper's own: the name is the other module's export, given another name here, so it
+    says nothing about the helper (bundles do this in every chunk: `import{j as w}from…`
+    kept a token helper flagged whose only call passed "/api/…"). An export list's
+    `name as other` hands the helper out and stays a use; so does an import from the
+    helper's own file, or one whose source can't be read."""
+    after = text[pos + len(name) : pos + len(name) + 200]
+    if not _RENAMED_AFTER.match(after):
+        return False
+    if not _IMPORT_BEFORE.search(text[max(0, pos - 2000) : pos]):
+        return False
+    close = text.find("}", pos, pos + 2000)
+    if close < 0 or "{" in text[pos:close]:
+        return False
+    src = _FROM_AFTER.match(text, close + 1)
+    if src is None:
+        return False
+    own = src.group(1).split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1]
+    return bool(own) and own not in (path.name, path.stem)
+
+
 _LIST_BEFORE = re.compile(r"(?<![\w$])(?:import|export)\s*+(?:type\s++)?\{[^{}]{0,2000}$")
 
 
@@ -1649,9 +1799,134 @@ def _helper_scope(index: _Index, path: Path, name: str) -> list[Path]:
     local = (
         index.is_module(path)
         and re.search(rf"(?<![\w$])function\s*+\*?\s*+{n}\s*+\(", text) is not None
-        and re.search(rf"export[^;]{{0,200}}(?<![\w$]){n}(?![\w$])", text) is None
+        and not _exports_local(text, name)
     )
     return [path] if local else index.js_files()
+
+
+_ANY_IMPORT = re.compile(
+    r"""import\s*+(?:[A-Za-z_$][\w$]*+\s*+,\s*+)?\{([^{}]{0,4000})\}\s*+from\s*+["']([^"'\n]{1,500})["']"""
+)
+# Ways to reach a module's exports without naming them: `import * as ns`, a default import
+# beside it is fine, `import("…")`, and `export … from "…"` (passes them on).
+_WHOLE_MODULE = (
+    re.compile(
+        r"""import\s*+(?:[A-Za-z_$][\w$]*+\s*+,\s*+)?\*\s*+as\s++[\w$]+\s++from\s*+["']([^"'\n]{1,500})["']"""
+    ),
+    re.compile(r"""import\s*+\(\s*+["'`]([^"'`\n]{1,500})["'`]"""),
+    re.compile(
+        r"""export\s*+(?:\*(?:\s*+as\s++[\w$]+)?|\{[^{}]{0,4000}\})\s*+from\s*+["']([^"'\n]{1,500})["']"""
+    ),
+)
+
+
+def _spec_name(spec: str) -> str:
+    return spec.split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1]
+
+
+def _helper_callers(
+    index: _Index, path: Path, name: str
+) -> tuple[list[tuple[Path, str]], bool] | None:
+    """Where a helper can be called from, and by which name: (file, its name there)
+    pairs, and whether a string spelling the name counts as a use (`obj["name"]`).
+    (0.15.1) A function in a module that it exports only through an export list
+    (`export{p as b}`, as bundlers do) is called in other chunks by whatever name they
+    import it as (`import{b as X}from"…/chunk.js"`): those names are followed, file by
+    file. Files are matched by the import's file name (a second file of the same name
+    only adds calls to check). Any import of the whole module, `import()` of it, or
+    `export … from` it can reach the helper without a name: None. Anything else (a
+    classic script, a declared or default export) is every script under the helper's
+    own name, as before."""
+    text = index.text(path)
+    n = re.escape(name)
+    declared = re.search(rf"(?<![\w$])function\s*+\*?\s*+{n}\s*+\(", text) is not None
+    if not index.is_module(path) or not declared or _declared_export(text, name):
+        return [(f, name) for f in _helper_scope(index, path, name)], True
+    outer = [
+        (bits[2] if len(bits) == 3 and bits[1] == "as" else bits[0])
+        for m in _EXPORT_LIST.finditer(text)
+        if not m.group(2)
+        for bits in (part.split() for part in m.group(1).split(","))
+        if bits and bits[0] == name
+    ]
+    pairs: list[tuple[Path, str]] = [(path, name)]
+    if not outer:
+        return pairs, False
+    for other in index.js_files():
+        if other == path:
+            continue
+        t = index.text(other)
+        if path.name not in t:
+            continue
+        for rx in _WHOLE_MODULE:
+            if any(_spec_name(m.group(1)) == path.name for m in rx.finditer(t)):
+                return None
+        for m in _ANY_IMPORT.finditer(t):
+            if _spec_name(m.group(2)) != path.name:
+                continue
+            for orig, local in _specifiers(m.group(1)):
+                if orig in outer:
+                    if not re.fullmatch(r"[A-Za-z_$][\w$]*+", local):
+                        return None
+                    pairs.append((other, local))
+    return pairs, False
+
+
+_EXPORT_BEFORE = re.compile(r"(?<![\w$])export\s*+\{[^{}]{0,2000}$")
+_ENTRY_AFTER = re.compile(r"\A(?:\s++as\s++[A-Za-z_$][\w$]*+)?\s*+[,}]")
+
+
+def _export_entry(text: str, pos: int, name: str) -> bool:
+    """`name` at `pos` is an entry of this module's own export list (`export{name}`,
+    `export{name as b}`), not of an `export {…} from "…"`."""
+    after = text[pos + len(name) : pos + len(name) + 200]
+    if not _ENTRY_AFTER.match(after) or not _EXPORT_BEFORE.search(text[max(0, pos - 2000) : pos]):
+        return False
+    close = text.find("}", pos)
+    return close >= 0 and re.match(r"\s*+from(?![\w$])", text[close + 1 : close + 40]) is None
+
+
+def _declared_export(text: str, name: str) -> bool:
+    """`export function name`, `export const name =`, or `export default …name…`."""
+    n = re.escape(name)
+    return (
+        re.search(
+            rf"export\s++(?:default\s++)?(?:async\s++)?(?:function\s*+\*?\s*+|class\s++){n}(?![\w$])"
+            rf"|export\s++(?:const|let|var)\s[^;]{{0,200}}?(?<![\w$.]){n}\s*+=(?![=>])"
+            rf"|export\s++default\s[^;]{{0,200}}?(?<![\w$.]){n}(?![\w$])",
+            text,
+        )
+        is not None
+    )
+
+
+_EXPORT_LIST = re.compile(r"export\s*+\{([^{}]{0,4000})\}(\s*+from(?![\w$]))?")
+
+
+def _exports_local(text: str, name: str) -> bool:
+    """Does this module export its own `name`? A declaration (`export function name`,
+    `export const name =`), `export default …name…`, or an export list naming it as the
+    local side (`{name}`, `{name as x}`). (0.15.1) In `{_ as name}` the name is what
+    another module imports, not this one's `name`: a bundle's last line
+    `export{m as a,_ as d}` made a token helper `d` look exported, and every `d` in the
+    app was then read as its use. Any other use of the name in its own file (`export
+    const api = name`) is refused by the use check anyway."""
+    n = re.escape(name)
+    if re.search(
+        rf"export\s++(?:default\s++)?(?:async\s++)?(?:function\s*+\*?\s*+|class\s++){n}(?![\w$])"
+        rf"|export\s++(?:const|let|var)\s[^;]{{0,200}}?(?<![\w$.]){n}\s*+=(?![=>])"
+        rf"|export\s++default\s[^;]{{0,200}}?(?<![\w$.]){n}(?![\w$])",
+        text,
+    ):
+        return True
+    for m in _EXPORT_LIST.finditer(text):
+        if m.group(2):
+            continue  # `export {…} from "…"`: another module's names
+        for part in m.group(1).split(","):
+            bits = part.split()
+            if bits and bits[0] == name:
+                return True
+    return False
 
 
 _SEND = re.compile(
@@ -1710,6 +1985,325 @@ def _ha_socket(value: str, ctx: _HaContext) -> bool:
         return False
     args = _args(value, m.end() - 1)
     return bool(args) and _ha_url(_arg_text(value, args[0]), ctx)
+
+
+# --- (0.15.1) Assist's own speech address ----------------------------------------------------
+#
+# A voice card runs Home Assistant's Assist pipeline itself
+# (`hass.connection.subscribeMessage(cb, {type: "assist_pipeline/run", …})`) and fetches the
+# spoken answer, with the login token, from the address in the event that ends the speech
+# step: `ev.data.tts_output.url`. Home Assistant always makes that address its own
+# `/api/tts_proxy/<token>` (homeassistant/components/tts/__init__.py:750-752,
+# `ResultStream.url`), set by assist_pipeline in the `run-start` and `tts-end` events;
+# speech engines supply only the audio. (Checked on HA's dev branch 2026-11-30; older
+# versions went through the media source and weren't checked.) It counts as HA's own only
+# when all of these hold, else the finding stays:
+# 1. the value comes from the event handed to the callback of `….connection.
+#    subscribeMessage(cb, msg)`, where msg's `type` is the literal "assist_pipeline/run"
+#    and nothing changes msg's type afterwards (another field, like `pipeline`, may be set);
+# 2. nothing writes to the event, or hands it (or its `.data` or `.data.tts_output`) to
+#    anything else, in the function that receives it (a `console.log` line aside), and the
+#    address itself is then followed like any other (`_assignments`, helpers' calls);
+# 3. the app's Python doesn't take over an `assist_pipeline/*` command
+#    (`async_register_command` replaces the handler, so it could answer with any address)
+#    or touch tts, and its scripts don't define a `subscribeMessage` of their own;
+# 4. only `.data.tts_output.url`: no other field of any event (the `intent-end` answer is
+#    text a language model may have written).
+# A name built from pieces at run time (`obj["subscribe" + "Message"]`) isn't seen, the same
+# limit as every other name read here.
+
+_TTS_URL = re.compile(
+    r"^([A-Za-z_$][\w$]*+)\s*+\??\.\s*+data\s*+\??\.\s*+tts_output\s*+\??\.\s*+url$"
+)
+_EVENT_PATH = ("data", "tts_output")  # the objects that hold the address
+_PIPELINE_TYPES = ('"assist_pipeline/run"', "'assist_pipeline/run'", "`assist_pipeline/run`")
+_SUBSCRIBE = r"(?<![\w$])connection\s*+\??\.\s*+subscribeMessage\s*+\("
+_EVENT_USES = 200  # uses of the event's name looked at in its function
+_LOG_CALL = re.compile(r"(?<![\w$.])console\s*+\.\s*+(?:log|warn|error|info|debug)\s*+\(")
+# (the next three are matched right after a name: `(?<!\s)` keeps them linear when
+# searched over long runs of spaces)
+_CHAIN = re.compile(r"(?<!\s)\s*+(\?\.|\.)\s*+([A-Za-z_$][\w$]*+)")
+_WRITE_AFTER = re.compile(
+    r"(?<!\s)\s*+(?:(?:[-+*/%&|^]|\*\*|<<|>>>?|\?\?|&&|\|\|)?=(?![=>])|\+\+|--)"
+)
+_WRITE_BEFORE = re.compile(r"(?:\+\+|--|(?<![\w$])delete\s)\s*+$")
+_TEST_BEFORE = re.compile(r"(?:!|(?<![\w$])typeof\s|[=!]==?)\s*+$")
+_TEST_AFTER = re.compile(r"(?<!\s)\s*+(?:[=!]==?|&&|\?(?![.?]))")
+
+# What in the app's Python could change the answer of Assist's own commands
+_PY_TAKEOVER = re.compile(
+    r"assist[\W_]{1,12}pipeline|ResultStream|SpeechManager|tts_proxy"
+    r"|sys\s*+\.\s*+modules|import_module\s*+\(|__import__\s*+\("
+    r"|homeassistant\s*+\.\s*+components\s*+\.\s*+tts\b[\w.]*+\s*+=(?!=)"
+)
+_PY_TTS_IMPORTS = (
+    re.compile(r"(?m)^[ \t]*+import\s++homeassistant\.components\.tts\b[\w.]*+\s++as\s++(\w+)"),
+    re.compile(
+        r"(?m)^[ \t]*+from\s++homeassistant\.components\.tts\b[\w.]*+\s++import\s++"
+        r"(\([^)]*+\)|[^\n]*+)"
+    ),
+    re.compile(r"(?m)^[ \t]*+from\s++homeassistant\.components\s++import\s++(\([^)]*+\)|[^\n]*+)"),
+)
+
+
+def _assist_tts(name: str, ctx: _HaContext) -> bool:
+    """`name.data.tts_output.url`: Assist's own speech address (see above)."""
+    if ctx.src is None:
+        return False
+    index, path = ctx.src
+    if _assist_blocked(index):
+        return False
+    if _assumed(name, ctx):
+        # a parameter of the enclosing named function: every call of it must then pass the
+        # event straight from the subscription (`_assist_call`)
+        if ctx.fn is None or not _event_untouched(ctx.text, ctx.fn[0], ctx.fn[1], name):
+            return False
+        ctx.used[name] = "assist"
+        return True
+    # the parameter of the callback handed to subscribeMessage itself
+    inner = sorted(
+        (f for f in _fn_records(index, path) if f.start <= ctx.at < f.end and name in f.params),
+        key=lambda f: f.end - f.start,
+    )
+    if not inner:
+        return False
+    fn = inner[0]
+    own = _HaContext(ctx.text, ctx.at, (fn.start, fn.end, fn.params_text), frozenset({name}))
+    if not _assumed(name, own) or not _event_untouched(ctx.text, fn.start, fn.end, name):
+        return False
+    q = re.escape(name)
+    head = ctx.text[max(0, fn.start - 300) : fn.start]
+    m = re.search(
+        rf"(?P<call>{_SUBSCRIBE})\s*+(?:async\s*+)?"
+        rf"(?:(?:\(\s*+{q}\s*+\)|{q})\s*+=>|function\s*+\(\s*+{q}\s*+\))\s*+$",
+        head,
+    )
+    if m is None:
+        return False
+    paren = fn.start - len(head) + m.end("call") - 1
+    args = _args(ctx.text, paren)
+    if len(args) < 2 or args[0][0] + len(ctx.text[args[0][0] : args[0][1]].rstrip()) != fn.end:
+        return False  # the callback isn't the whole first argument
+    return _pipeline_message(index, path, ctx.text, paren, args)
+
+
+def _assist_call(index: _Index, path: Path, text: str, pos: int, name: str, arg: str) -> bool:
+    """The call of `name` at `pos` is the whole of the callback handed to an Assist
+    pipeline subscription, passing that callback's own event: `subscribeMessage(e =>
+    this.name(e), msg)`."""
+    if not _IDENT.match(arg):
+        return False
+    q, n = re.escape(arg), re.escape(name)
+    head = text[max(0, pos - 300) : pos]
+    m = re.search(
+        rf"(?P<call>{_SUBSCRIBE})\s*+(?:async\s*+)?(?:\(\s*+{q}\s*+\)|{q})\s*+=>\s*+"
+        rf"(?:\{{\s*+(?:return\s++)?)?(?:this\s*+\.\s*+)?$",
+        head,
+    )
+    if m is None:
+        return False
+    paren = pos - len(head) + m.end("call") - 1
+    args = _args(text, paren)
+    if len(args) < 2:
+        return False
+    call = rf"(?:this\s*+\.\s*+)?{n}\s*+\(\s*+{q}\s*+\)"
+    if not re.fullmatch(
+        rf"(?:async\s*+)?(?:\(\s*+{q}\s*+\)|{q})\s*+=>\s*+"
+        rf"(?:{call}|\{{\s*+(?:return\s++)?{call}\s*+;?\s*+\}})",
+        _arg_text(text, args[0]),
+    ):
+        return False
+    return _pipeline_message(index, path, text, paren, args)
+
+
+def _pipeline_message(
+    index: _Index, path: Path, text: str, paren: int, args: list[tuple[int, int]]
+) -> bool:
+    """The message of the subscribeMessage call at `paren` asks for an Assist pipeline run:
+    an object literal with `type: "assist_pipeline/run"`, or a local name only ever given
+    such a literal whose `type` nothing changes."""
+    msg = _unwrap(_arg_text(text, args[1]))
+    if msg.startswith("{"):
+        return _pipeline_literal(msg)
+    if not _IDENT.match(msg):
+        return False
+    around = sorted(
+        (f for f in _fn_records(index, path) if f.start <= paren < f.end),
+        key=lambda f: f.end - f.start,
+    )
+    if not around:
+        return False  # a top-level message: any script could change it
+    fn = around[0]
+    ctx = _HaContext(text, paren, (fn.start, fn.end, fn.params_text))
+    values = _assignments(msg, ctx)
+    if not values or not all(_pipeline_literal(_unwrap(v)) for v in values):
+        return False
+    q = re.escape(msg)
+    decl = re.search(rf"(?<![\w$.])(?:let|const|var)\s++{q}\s*+=(?![=>])", text[fn.start : paren])
+    if decl is None:
+        return False  # not this function's own variable
+    lo = fn.start + decl.start()
+    ids = _code_ids(text)
+    uses = list(itertools.islice(
+        re.finditer(rf"(?<![\w$.]){q}(?![\w$])", text[lo : fn.end]), _EVENT_USES + 1
+    ))  # fmt: skip
+    if len(uses) > _EVENT_USES:
+        return False
+    for u in uses:
+        at = lo + u.start()
+        if at not in ids or at == _lead(text, args[1]):
+            continue  # a comment or a string, or the message handed to subscribeMessage
+        after = text[lo + u.end() : lo + u.end() + 200]
+        if re.match(r"\s*+=(?![=>])", after):
+            continue  # given a value: checked above, or after the call (a new object)
+        prop = re.match(r"\s*+\??\.\s*+([A-Za-z_$][\w$]*+)", after)
+        if prop is None or prop.group(1) == "type":
+            return False  # handed on, spread, `msg[k]`, `msg.type`
+    return True
+
+
+def _lead(text: str, span: tuple[int, int]) -> int:
+    """Where the argument at `span` starts, past leading spaces."""
+    return span[0] + len(text[span[0] : span[1]]) - len(text[span[0] : span[1]].lstrip())
+
+
+def _pipeline_literal(obj: str) -> bool:
+    """`{type: "assist_pipeline/run", …}`: one `type`, a literal, no spread or computed key
+    (either could put another type over it), no getter."""
+    if not obj.startswith("{") or _closing(obj, 0) != len(obj) - 1:
+        return False
+    inner = obj[1:-1]
+    cuts = _scan_top(inner, ",")
+    types = 0
+    for a, b in zip([0, *(c + 1 for c in cuts)], [*cuts, len(inner)], strict=True):
+        part = inner[a:b].strip()
+        if not part:
+            continue
+        k = re.match(r"""((?:get|set|async)\s++|\*\s*+)?(["']?)([A-Za-z_$][\w$]*+)\2\s*+""", part)
+        if k is None:
+            return False  # `...rest`, `[key]: …`, a number or an escaped name
+        if k.group(3) != "type":
+            continue
+        types += 1
+        rest = part[k.end() :]
+        if k.group(1) or not rest.startswith(":"):
+            return False  # `type` shorthand, a method or a getter
+        if _unwrap(rest[1:]) not in _PIPELINE_TYPES:
+            return False
+    return types == 1
+
+
+def _event_untouched(text: str, start: int, end: int, name: str) -> bool:
+    """In text[start:end] (the function that receives the event `name`), the event is
+    only read: no write to it or anything in it, and neither it nor the objects that hold
+    the address (`.data`, `.data.tts_output`) are stored, passed or returned. Testing them
+    (`!e`, `e && …`, `e === x`) is fine, and so is writing them to the browser console."""
+    if _param_reassigned(text[start:end], name):
+        return False
+    ids = _code_ids(text)
+    q = re.escape(name)
+    uses = list(itertools.islice(
+        re.compile(rf"(?<![\w$.]){q}(?![\w$])").finditer(text, start, end), _EVENT_USES + 1
+    ))  # fmt: skip
+    if len(uses) > _EVENT_USES:
+        return False
+    for u in uses:
+        if u.start() not in ids:
+            continue
+        chain: list[str] = []
+        j = u.end()
+        while (c := _CHAIN.match(text, j, end)) is not None:
+            chain.append(c.group(2))
+            j = c.end()
+        if _WRITE_AFTER.match(text, j, end) or _WRITE_BEFORE.search(
+            text[max(start, u.start() - 12) : u.start()]
+        ):
+            return False  # a write to the event or into it
+        if len(chain) > len(_EVENT_PATH) or tuple(chain) != _EVENT_PATH[: len(chain)]:
+            continue  # another field, or the address read as a value (followed elsewhere)
+        nxt = text[j : j + 1]
+        if nxt in ("[", "(") or text.startswith("?.", j):
+            return False  # `e[k]`, `e.data["tts_output"]`, a call on it
+        if _TEST_BEFORE.search(text[max(start, u.start() - 12) : u.start()]):
+            continue
+        if _TEST_AFTER.match(text, j, end):
+            continue
+        if _log_arg(text, start, u.start(), j):
+            continue
+        return False  # handed on: stored, passed, returned, spread, destructured
+    return True
+
+
+def _log_arg(text: str, start: int, a: int, b: int) -> bool:
+    """Is text[a:b] a whole argument of a `console.log(…)`-like call?"""
+    before = text[max(start, a - 400) : a]
+    for m in reversed(list(_LOG_CALL.finditer(before))):
+        paren = a - len(before) + m.end() - 1
+        for span in _args(text, paren):
+            if _lead(text, span) == a and _lead(text, span) + len(_arg_text(text, span)) == b:
+                return True
+        return False
+    return False
+
+
+def _assist_blocked(index: _Index) -> bool:
+    """Condition 3: the app's Python may take over Assist or tts, or one of its scripts
+    defines a `subscribeMessage` (so the "connection" may not be Home Assistant's)."""
+    cache = index.__dict__
+    if "_assist_blocked" not in cache:
+        cache["_assist_blocked"] = _python_takes_over(index) or _defines_subscribe(index)
+    return bool(cache["_assist_blocked"])
+
+
+def _python_takes_over(index: _Index) -> bool:
+    for p in sorted(index.root.rglob("*.py"))[:5000]:
+        if not p.is_file() or p.is_symlink():
+            continue
+        if _py_takes_over(index.text(p)):
+            return True
+    return False
+
+
+def _py_takes_over(text: str) -> bool:
+    """Python that names Assist's pipeline or tts's internals (registering an
+    `assist_pipeline/…` command, `ResultStream`, `SpeechManager`), reaches modules by a
+    name at run time, or writes to anything it imported from tts."""
+    if _PY_TAKEOVER.search(text):
+        return True
+    bound: set[str] = set()
+    for i, rx in enumerate(_PY_TTS_IMPORTS):
+        for m in rx.finditer(text):
+            if i == 0:
+                bound.add(m.group(1))
+                continue
+            for part in m.group(1).strip("()").split(","):
+                bits = part.split("#", 1)[0].split()
+                if not bits:
+                    continue
+                if i == 2 and bits[0] != "tts":
+                    continue
+                bound.add(bits[2] if len(bits) == 3 and bits[1] == "as" else bits[0])
+    for b in bound:
+        e = re.escape(b)
+        if re.search(
+            rf"(?<![\w.]){e}\s*+\.[\w.]*+\s*+=(?!=)|setattr\s*+\(\s*+{e}\b|(?<![\w.]){e}\s*+=(?!=)",
+            text,
+        ):
+            return True
+    return False
+
+
+def _defines_subscribe(index: _Index) -> bool:
+    for p in index.js_files():
+        t = index.text(p)
+        if "subscribeMessage" not in t:
+            continue
+        if re.search(r"""["'`]subscribeMessage["'`]|subscribeMessage\s*+[:=](?![=>])""", t):
+            return True
+        for m in re.finditer(r"(?<![\w$])subscribeMessage(?![\w$])", t):
+            if _use(t, m.start(), "subscribeMessage") == "definition":
+                return True
+    return False
 
 
 def _scope(index: _Index, path: Path, name: str) -> list[Path] | None:

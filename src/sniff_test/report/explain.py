@@ -43,21 +43,21 @@ RULES: dict[str, Explanation] = {
     # --- data leaving your box -------------------------------------------------------
     "ha-exfil-taint": _E(
         "Sends private Home Assistant data out of your home",
-        "Barkley followed private data, such as passwords, login tokens or other apps' "
+        "Barkley followed private data, such as passwords, login tokens or other integrations' "
         "settings, from where the code reads it to where it sends it. It goes out over the "
-        "network or to another program. Apps run inside Home Assistant and nothing walls "
+        "network or to another program. Integrations run inside Home Assistant and nothing walls "
         "them off, so this is exactly what stealing your data looks like.",
         "Yes. Don't install it, or remove it, until someone has checked what is sent and where.",
         "Sends your data out",
     ),
     "possible-exfil": _E(
-        "Reads private data and talks to a site the app doesn't account for",
-        "The app reads something private, for example your secrets file or other apps' "
-        "passwords. It also contacts a site its manifest or package.json doesn't link to, "
-        "and whose name doesn't match the app's. Barkley "
-        "couldn't trace a direct path between the two, so this is a warning sign, not proof.",
-        "Take it seriously. Before you trust it, check what the app reads and why, and what "
-        "that site is.",
+        "Reads private data and talks to a site the integration doesn't account for",
+        "The integration reads something private, for example your secrets file or other "
+        "integrations' passwords. It also contacts a site its manifest or package.json doesn't "
+        "link to, and whose name doesn't match the integration's. Barkley couldn't trace a direct "
+        "path between the two, so this is a warning sign, not proof.",
+        "Take it seriously. Before you trust it, check what the integration reads and why, and "
+        "what that site is.",
         "Possible data leak",
     ),
     "card-token-exfil": _E(
@@ -74,7 +74,7 @@ RULES: dict[str, Explanation] = {
         "Talks to a site used for collecting data",
         "The code contains the address of a paste site, a request catcher, a tunnel, or a "
         "chat webhook with its key built in. Those are places where someone collects what "
-        "is sent to them. A normal app has no reason to send anything there.",
+        "is sent to them. A normal integration has no reason to send anything there.",
         "Yes. This is a common way to carry stolen data out.",
         "Data-collection site",
     ),
@@ -89,14 +89,14 @@ RULES: dict[str, Explanation] = {
     # --- your logins, secrets and other apps' data -------------------------------------
     "ha-read-secrets": _E(
         "Reads your secrets file",
-        "secrets.yaml holds the passwords and keys for your whole Home Assistant. Apps get "
+        "secrets.yaml holds the passwords and keys for your whole Home Assistant. Integrations get "
         "their own settings through Home Assistant and have no need to open this file.",
-        "Yes, unless the app is built to manage your configuration and you trust it.",
+        "Yes, unless the integration is built to manage your configuration and you trust it.",
         "Reads your secrets",
     ),
     "py-pickle-stored": _E(
         "Unpickles data it stored",
-        "Pickle is a Python format that can run code while it loads. The app decodes data "
+        "Pickle is a Python format that can run code while it loads. The integration decodes data "
         "it saved or was given (a cookie, an id) and loads it with pickle. That's only "
         "safe while nobody else can change that data.",
         "Usually not. It's a habit worth fixing, not a sign of hidden code.",
@@ -104,35 +104,36 @@ RULES: dict[str, Explanation] = {
     ),
     "ha-read-own-secret": _E(
         "Reads one named entry from your secrets file",
-        "secrets.yaml holds the passwords and keys for your whole Home Assistant. This app "
+        "secrets.yaml holds the passwords and keys for your whole Home Assistant. This integration "
         "opens it and reads one entry by name, usually a setting you put there for this "
-        "app. Barkley saw no other entry used where the file is opened.",
-        "Usually not, if you put that entry there for this app.",
+        "integration. Barkley saw no other entry used where the file is opened.",
+        "Usually not, if you put that entry there for this integration.",
         "Reads one secret by name",
     ),
     "ha-read-auth-storage": _E(
         "Opens Home Assistant's login and password storage",
         "These files hold scrambled copies of your passwords (hashes), login tokens and "
-        "every app's saved passwords. No normal app opens them directly.",
+        "every integration's saved passwords. No normal integration opens them directly.",
         "Yes. Find out why before keeping it.",
         "Reads login storage",
     ),
     "ha-raw-storage-access": _E(
         "Looks inside Home Assistant's private storage folder",
-        "Home Assistant keeps its internal data, including login data, in a hidden "
-        ".storage folder. Apps are meant to use a helper that keeps each app to its own "
+        "Home Assistant keeps its internal data, including login data, in a hidden .storage "
+        "folder. Integrations are meant to use a helper that keeps each integration to its own "
         "file. This one writes the path into that folder itself.",
-        "Usually not, but check what it opens. Many apps do this to tidy up their own "
+        "Usually not, but check what it opens. Many integrations do this to tidy up their own "
         "files. Reading other files there would be a problem.",
         "Reads HA's private storage",
     ),
     "ha-own-storage-path": _E(
         "Keeps its own file in Home Assistant's storage folder",
-        "The app saves its own data in Home Assistant's .storage folder, where your logins "
-        "and every app's settings are kept too. It writes the file's path itself instead "
+        "The integration saves its own data in Home Assistant's .storage folder, where your logins "
+        "and every integration's settings are kept too. It writes the file's path itself instead "
         "of using Home Assistant's Store helper. Home Assistant's docs don't say which method "
         "is preferred.",
-        "No. The file is the app's own. Barkley shows this for information and doesn't score it.",
+        "No. The file is the integration's own. Barkley shows this for information and doesn't "
+        "score it.",
         "Own storage file",
         (
             (
@@ -147,50 +148,52 @@ RULES: dict[str, Explanation] = {
     ),
     "ha-auth-internals": _E(
         "Handles Home Assistant login tokens",
-        "The app reads, creates or removes login tokens, or works directly with Home "
+        "The integration reads, creates or removes login tokens, or works directly with Home "
         "Assistant's own login store. A login token lets whoever holds it act as that user.",
-        "Yes, unless that's the app's whole purpose (for example a login add-on).",
+        "Yes, unless that's the integration's whole purpose (for example a login add-on).",
         "Handles login tokens",
     ),
     "ha-auth-token-check": _E(
         "Checks login tokens sent to it",
-        "When someone sends the app a login token or a signed link, the app checks that it "
-        "is valid and whose it is. Home Assistant does the same for its own pages. The app "
-        "doesn't read the token's secret value or the key that signs it.",
-        "Rarely. Apps with their own web pages or streams do this to check who's asking.",
+        "When someone sends the integration a login token or a signed link, the integration checks "
+        "that it is valid and whose it is. Home Assistant does the same for its own pages. The "
+        "integration doesn't read the token's secret value or the key that signs it.",
+        "Rarely. Integrations with their own web pages or streams do this to check who's asking.",
         "Checks login tokens",
     ),
     "ha-auth-change-users": _E(
         "Changes who can log in to Home Assistant",
-        "The app can create, enable, disable or remove user accounts.",
-        "Only if the app isn't meant to manage users. A user-management tool needs this.",
+        "The integration can create, enable, disable or remove user accounts.",
+        "Only if the integration isn't meant to manage users. A user-management tool needs this.",
         "Changes user accounts",
     ),
     "ha-auth-list-users": _E(
         "Reads the list of Home Assistant users",
-        "The app lists every user account, with names, ids and who is an administrator. Apps "
-        "do this to offer a list of people to pick from, for example in their own panel.",
+        "The integration lists every user account, with names, ids and who is an administrator. "
+        "Integrations do this to offer a list of people to pick from, for example in their own "
+        "panel.",
         "Usually not. The list holds no passwords or login tokens.",
         "Lists users",
     ),
     "ha-foreign-entry-data": _E(
-        "Reads other apps' saved passwords and settings",
-        "Each app keeps its passwords and API keys in its own saved settings. This one "
-        "reads other apps' saved settings.",
+        "Reads other integrations' saved passwords and settings",
+        "Each integration keeps its passwords and API keys in its own saved settings. This one "
+        "reads other integrations' saved settings.",
         "Yes, unless it's a tool built to manage other integrations and you trust it.",
-        "Reads other apps' passwords",
+        "Reads others' passwords",
     ),
     "ha-foreign-entry-options": _E(
-        "Reads other apps' settings",
-        "Apps keep their options, such as filters, chosen devices and entity lists, apart "
-        "from their passwords. This one reads other apps' options.",
+        "Reads other integrations' settings",
+        "Integrations keep their options, such as filters, chosen devices and entity lists, apart "
+        "from their passwords. This one reads other integrations' options.",
         "Usually not. Tools that check or tidy up other integrations do this.",
-        "Reads other apps' settings",
+        "Reads others' settings",
     ),
     "ha-bulk-location-read": _E(
         "Reads where the people in your home are",
-        "The app reads the location of people and tracked devices in your home.",
-        "Only if the app has nothing to do with location. For presence or map apps it's expected.",
+        "The integration reads the location of people and tracked devices in your home.",
+        "Only if the integration has nothing to do with location. For presence or map integrations "
+        "it's expected.",
         "Reads locations",
     ),
     "ha-supervisor-token": _E(
@@ -203,12 +206,12 @@ RULES: dict[str, Explanation] = {
     ),
     "ha-supervisor-token-local": _E(
         "Asks the Supervisor with the system key",
-        "The Supervisor is the part of Home Assistant that runs the system. The app reads "
+        "The Supervisor is the part of Home Assistant that runs the system. The integration reads "
         "its key and uses it to ask the Supervisor on this same box a question, such as "
         "which apps are installed. In the function that reads the key, Barkley saw it sent "
         "nowhere else. The key itself can do far more than that.",
         "Usually not. It's unusual for a custom integration, so check that the reason "
-        "makes sense for what the app does.",
+        "makes sense for what the integration does.",
         "System key, used on this box",
     ),
     "card-read-tokens": _E(
@@ -232,7 +235,7 @@ RULES: dict[str, Explanation] = {
     # --- running code it didn't ship ---------------------------------------------------
     "py-b64-exec": _E(
         "Hides code and then runs it",
-        "The app decodes a scrambled block of text and runs it as code. Hiding code like "
+        "The integration decodes a scrambled block of text and runs it as code. Hiding code like "
         "this only makes sense if someone doesn't want it read. It's a common way to "
         "sneak in malware.",
         "Yes. Don't install it until someone has decoded and read that code.",
@@ -240,28 +243,29 @@ RULES: dict[str, Explanation] = {
     ),
     "py-eval-exec": _E(
         "Builds code while running and executes it",
-        "The app turns text into code and runs it. Whatever ends up in that text runs with "
+        "The integration turns text into code and runs it. Whatever ends up in that text runs with "
         "full access to Home Assistant, so it matters where the text comes from.",
         "Check it. It's sometimes used for harmless formulas or templates.",
         "Runs code it builds",
     ),
     "py-dynamic-import": _E(
         "Loads code whose name is only known while running",
-        "The app picks which code to load while it runs. You can't tell from reading the "
+        "The integration picks which code to load while it runs. You can't tell from reading the "
         "code what will be loaded.",
-        "Usually not. Many apps load their own parts this way.",
+        "Usually not. Many integrations load their own parts this way.",
         "Picks code while running",
     ),
     "py-runtime-pip": _E(
         "Installs extra software while running",
-        "The app installs Python packages itself while Home Assistant runs, instead of "
-        "listing them the normal way. Nobody checks those packages, and all apps share them.",
-        "Yes. Ask the developer why it doesn't list them like other apps do.",
+        "The integration installs Python packages itself while Home Assistant runs, instead of "
+        "listing them the normal way. Nobody checks those packages, and all integrations share "
+        "them.",
+        "Yes. Ask the developer why it doesn't list them like other integrations do.",
         "Installs software itself",
     ),
     "py-runtime-pip-listed": _E(
         "Installs named software while running",
-        "The app installs Python packages itself instead of listing them the normal way. "
+        "The integration installs Python packages itself instead of listing them the normal way. "
         "The package names are written in its code, so Barkley checked those packages like "
         "any listed ones.",
         "Usually not. It's an old habit, and Barkley checked the packages it installs.",
@@ -269,28 +273,29 @@ RULES: dict[str, Explanation] = {
     ),
     "py-shell-exec": _E(
         "Runs commands on your system",
-        "The app runs system commands. That can be fine, for example to call a helper "
+        "The integration runs system commands. That can be fine, for example to call a helper "
         "program. What matters is what it runs and whether any part of the command comes "
-        "from outside the app.",
+        "from outside the integration.",
         "Check what it runs.",
         "Runs system commands",
     ),
     # (0.15) analyzers/packed.py
     "packed-files": _E(
         "Carries files packed inside its code",
-        "Part of its code is long encoded text that holds whole files. Apps do this to ship "
-        "a small library or script inside another file. Barkley unpacked them without "
-        "running them and checked them like the app's other files. Technical details says "
-        "what kind of code they are.",
-        "Usually not. What Barkley found in them is listed with the app's other findings.",
+        "Part of its code is long encoded text that holds whole files. Integrations do this to "
+        "ship a small library or script inside another file. Barkley unpacked them without running "
+        "them and checked them like the integration's other files. Technical details says what "
+        "kind of code they are.",
+        "Usually not. What Barkley found in them is listed with the integration's other findings.",
         "Packed files",
     ),
     "changes-other-app": _E(
-        "Changes files of another app",
-        "What it unpacks names files in another app's folder. Apps that add features to "
-        "another integration do this. That app's own scan doesn't include these changes.",
-        "Usually not, if the app says it extends that integration. Check that it does.",
-        "Changes another app",
+        "Changes files of another integration",
+        "What it unpacks names files in another integration's folder. Integrations that add "
+        "features to another integration do this. That integration's own scan doesn't include "
+        "these changes.",
+        "Usually not, if it says it extends that integration. Check that it does.",
+        "Changes another integration",
     ),
     "packed-too-big": _E(
         "Carries packed text too large to unpack",
@@ -308,37 +313,37 @@ RULES: dict[str, Explanation] = {
     ),
     "py-write-outside-own-dir": _E(
         "Writes or deletes files outside its own folder",
-        "The app writes to sensitive places, such as your configuration, login storage, "
-        "other apps' code or system files. Malware can do this to keep itself installed or "
-        "to change other apps.",
+        "The integration writes to sensitive places, such as your configuration, login storage, "
+        "other integrations' code or system files. Malware can do this to keep itself installed or "
+        "to change other integrations.",
         "Yes. Check exactly which files it changes.",
         "Changes other files",
     ),
     "ha-monkeypatch": _E(
         "Changes how Home Assistant itself works",
-        "While it runs, the app replaces parts of Home Assistant, its login system, or its "
-        "network and encryption code. That changes things for every app. It's also a way to "
-        "hide traffic, grab passwords as they pass, or switch off security checks.",
+        "While it runs, the integration replaces parts of Home Assistant, its login system, or its "
+        "network and encryption code. That changes things for every integration. It's also a way "
+        "to hide traffic, grab passwords as they pass, or switch off security checks.",
         "Yes. Find out what it replaces and why.",
         "Changes HA itself",
     ),
     "py-bytecode-runs-instead-of-source": _E(
         "Ships compiled code that runs instead of the readable code",
-        "The app includes compiled Python files. Home Assistant would run them instead of "
+        "The integration includes compiled Python files. Home Assistant would run them instead of "
         "the readable code next to them. What runs may not match what anyone reviewed.",
         "Yes. There's no good reason to ship these in an integration.",
         "Unreadable code runs",
     ),
     "py-native-module-shadows-source": _E(
         "Ships a compiled module that replaces readable code",
-        "The app includes a compiled program file with the same name as a readable Python "
+        "The integration includes a compiled program file with the same name as a readable Python "
         "file. Home Assistant loads the compiled one, which nobody can read.",
         "Yes. What runs isn't what anyone reviewed.",
         "Unreadable code runs",
     ),
     "py-native-module-without-source": _E(
         "Ships compiled code with no readable version",
-        "The app includes a compiled program file that Home Assistant can load. There is "
+        "The integration includes a compiled program file that Home Assistant can load. There is "
         "no readable version of it, so Barkley can't check what it does.",
         "Yes, unless the developer explains it and you trust them.",
         "No readable version",
@@ -376,9 +381,9 @@ RULES: dict[str, Explanation] = {
         "Can run code from an address it is given",
         "Part of its code downloads JavaScript from an address it is handed and runs it, "
         "often a library's way of adding plugins. Barkley lists any script address it sees "
-        "written in the app as code the app may load. If nothing hands it an address, it "
+        "written in the code as code it may load. If nothing hands it an address, it "
         "loads nothing.",
-        "Usually not on its own. Check the code the app loads from other sites, if any.",
+        "Usually not on its own. Check the code it loads from other sites, if any.",
         "Code loader",
     ),
     "card-eval-remote": _E(
@@ -419,12 +424,12 @@ RULES: dict[str, Explanation] = {
     ),
     "py-lua-download": _E(
         "Runs Lua code it downloads",
-        "While it runs, the app downloads Lua code and runs it inside Home Assistant. Its Lua "
-        "runner lets that code use Python or run programs, so it can do anything Home "
-        "Assistant can, and it can load more code of its own. Which version runs is decided "
-        "when it loads. Barkley never downloads that code, so it hasn't checked any of it.",
+        "While it runs, the integration downloads Lua code and runs it inside Home Assistant. Its "
+        "Lua runner lets that code use Python or run programs, so it can do anything Home "
+        "Assistant can, and it can load more code of its own. Which version runs is decided when "
+        "it loads. Barkley never downloads that code, so it hasn't checked any of it.",
         "Check it. Whoever controls where that code comes from controls what runs in your "
-        "Home Assistant, now and later, without an update to the app.",
+        "Home Assistant, now and later, without an update to the integration.",
         "Runs downloaded Lua",
     ),
     "card-eval-address": _E(
@@ -454,39 +459,67 @@ RULES: dict[str, Explanation] = {
     # --- doors into your Home Assistant -----------------------------------------------
     "ha-unauth-view": _E(
         "Adds a web page that works without logging in",
-        "The app adds an address to your Home Assistant that opens without logging in. "
-        "Anyone who can reach your Home Assistant can open it. Some apps need this: for "
+        "The integration adds an address to your Home Assistant that opens without logging in. "
+        "Anyone who can reach your Home Assistant can open it. Some integrations need this: for "
         "example, the page another service sends you back to after you sign in there, or a "
         "link to a camera picture.",
         "Usually not. It matters more if your Home Assistant is reachable from the internet.",
         "Page without login",
     ),
+    "ha-unauth-static": _E(
+        "Serves its own files without a login",
+        "The integration adds an address that opens without logging in, but it only hands out the "
+        "files in its own folder: the same files that come with the integration, such as the code "
+        "of its dashboard card or panel. Barkley checked that it refuses any name that "
+        "would leave that folder, that nothing in the integration writes into it, and that the "
+        "folder holds no links to other files. Browsers load that kind of code without "
+        "Home Assistant's login, which is why integrations do this.",
+        "No. Anyone can already read these files where the integration is published. Barkley shows "
+        "this for information and doesn't count it.",
+        "Own files without login",
+    ),
     "ha-cors-allowed": _E(
         "Lets other websites call one of its pages",
-        "The app allows web pages on other sites to call one of its Home Assistant pages "
+        "The integration allows web pages on other sites to call one of its Home Assistant pages "
         "from your browser.",
         "Usually not. Keep it in mind if your Home Assistant is reachable from the internet.",
         "Open to other sites",
     ),
     "ha-webhook-remote": _E(
         "Accepts messages from the internet",
-        "The app sets up a webhook. That's an address that accepts messages from outside "
+        "The integration sets up a webhook. That's an address that accepts messages from outside "
         "your home. Its secret address is the only thing protecting it.",
         "Usually not. Webhooks are how many cloud services notify Home Assistant.",
         "Internet webhook",
     ),
+    "ha-webhook-keyed": _E(
+        "Accepts messages from the internet with a key",
+        "The integration sets up a webhook. That's an address that accepts messages from outside "
+        "your home. Before it acts on a message, it checks a key sent with it, so knowing "
+        "the address isn't enough.",
+        "Usually not. Webhooks are how many cloud services notify Home Assistant.",
+        "Internet webhook with a key",
+    ),
+    "ha-webhook-fixed-id": _E(
+        "Webhook address is in its code",
+        "The integration sets up a webhook, an address that accepts messages from outside your "
+        "home. The address is written in the integration's code, so anyone who reads the code can "
+        "send it messages. That's like a password that has leaked.",
+        "No. A webhook address should be made up for each home and kept private.",
+        "Webhook address in its code",
+    ),
     # --- the code libraries it uses ---------------------------------------------------
     "dep-malicious": _E(
         "Uses a code library known to be malware",
-        "One of the code libraries this app installs is on a public list of known "
+        "One of the code libraries this project installs is on a public list of known "
         "malicious packages.",
         "Yes. Don't install it.",
         "Malware library",
     ),
     "dep-malicious-build": _E(
         "Built with a tool known to be malware",
-        "A tool the developer used to build this app is on a public list of known malicious "
-        "packages. It runs on the developer's machine while the app is built, not in your "
+        "A tool the developer used to build this project is on a public list of known malicious "
+        "packages. It runs on the developer's machine while the project is built, not in your "
         "home, but it could change the files that ship. Barkley read the shipped files "
         "themselves, and anything found in them is listed on its own. The developer should "
         "update or remove the tool.",
@@ -497,34 +530,34 @@ RULES: dict[str, Explanation] = {
     "dep-npm-standin": _E(
         "Lists an empty package npm put in place of removed malware",
         "When npm removes a malicious package, it publishes an empty one under the same "
-        "name so nobody can take it again. This app's lock file lists that empty package. "
-        "It has no code, so nothing from it is installed or ships with the app.",
-        "No. It's a dependency the app doesn't need.",
+        "name so nobody can take it again. This project's lock file lists that empty package. "
+        "It has no code, so nothing from it is installed or ships with the project.",
+        "No. It's a dependency the project doesn't need.",
         "Empty stand-in package",
     ),
     "dep-vuln": _E(
         "Uses a code library with known vulnerabilities",
-        "One of the code libraries this app uses has publicly known vulnerabilities. A newer "
+        "One of the code libraries this project uses has publicly known vulnerabilities. A newer "
         "version of that library usually fixes them.",
         "It depends on the vulnerability. Most only matter in situations a Home Assistant "
-        "app doesn't run into. Still, update the app when a fix comes out.",
+        "integration or card doesn't run into. Still, update it when a fix comes out.",
         "Vulnerable library",
     ),
     "telemetry-shadow": _E(
         "Sends usage data on its own, without telling you",
-        "The app reports how it's used to a server on the internet. It does this on its "
+        "The integration reports how it's used to a server on the internet. It does this on its "
         "own, when Home Assistant starts or on a timer. Barkley found no option in the code "
-        "to turn it off, and the app's description doesn't mention it.",
+        "to turn it off, and the integration's description doesn't mention it.",
         "It's a privacy matter. It isn't an attack. The server learns your home's internet "
         "address and whatever the report contains. Ask the developer what it sends.",
         "Hidden usage reports",
     ),
     "telemetry-opt-out": _E(
         "Sends usage data unless you turn it off",
-        "The app reports how it's used to a server on the internet. It does this on its "
-        "own. Either it's on by default with an option to turn it off, or the app's "
+        "The integration reports how it's used to a server on the internet. It does this on its "
+        "own. Either it's on by default with an option to turn it off, or the integration's "
         "description mentions it.",
-        "It's a privacy choice. If you'd rather it didn't, check the app's options.",
+        "It's a privacy choice. If you'd rather it didn't, check the integration's options.",
         "Usage reports, on by default",
     ),
     "telemetry-usage": _E(
@@ -547,7 +580,7 @@ RULES: dict[str, Explanation] = {
     "dep-lookalike-own": _E(
         "Uses its owner's own library with a name close to a popular one",
         "One of its libraries has a name one typo away from a well-known package. PyPI's "
-        "record of how it was published names a GitHub workflow in this app owner's "
+        "record of how it was published names a GitHub workflow in this integration owner's "
         "account, so it is the owner's own library, not an imitation.",
         "No.",
         "Owner's own library",
@@ -569,7 +602,7 @@ RULES: dict[str, Explanation] = {
     ),
     "dep-invalid-requirement": _E(
         "Has a strange entry in its list of libraries",
-        "The app gives Home Assistant a list of libraries to install. One entry in that "
+        "The integration gives Home Assistant a list of libraries to install. One entry in that "
         "list isn't a plain package name. Some entries like this can change how installing "
         "works.",
         "Check what the entry does.",
@@ -584,9 +617,10 @@ RULES: dict[str, Explanation] = {
     ),
     "dep-unresolvable": _E(
         "Asks for a library version that can't be installed",
-        "Home Assistant couldn't install one of the libraries this app asks for, so "
+        "Home Assistant couldn't install one of the libraries this integration asks for, so "
         "Barkley couldn't check that part either.",
-        "It mostly means the app may not work. It also means Barkley couldn't check part of it.",
+        "It mostly means the integration may not work. It also means Barkley couldn't check part "
+        "of it.",
         "Library can't install",
     ),
     "dep-sdist-only": _E(
@@ -668,6 +702,13 @@ RULES: dict[str, Explanation] = {
         "it, so the Marketplace falls back to the source code.",
         "No. Barkley checked what it would install instead.",
         "Release file missing",
+    ),
+    "repo-card-zip-not-used": _E(
+        "Home Assistant skips the release's ZIP",
+        "The release has a ZIP of the card, but Home Assistant can't use it, so it installs "
+        "the release's other files instead.",
+        "No. Barkley checked the files Home Assistant installs instead.",
+        "Release ZIP not used",
     ),
     "repo-tag-off-default-branch": _E(
         "The installed version isn't on the project's main line",
@@ -789,9 +830,9 @@ DATA_LABELS = {
     "login tokens": "Login tokens",
     "user accounts": "User accounts",
     "the user list": "The list of users",
-    "other integrations' settings": "Other apps' settings",
-    "other integrations' credentials": "Other apps' passwords",
-    "config entries of other integrations": "Other apps' settings",
+    "other integrations' settings": "Other integrations' settings",
+    "other integrations' credentials": "Other integrations' passwords",
+    "config entries of other integrations": "Other integrations' settings",
     "household locations": "Where people are",
     "Supervisor token": "The system key",
     "stored HA tokens": "Your saved login",
@@ -947,16 +988,17 @@ def patch_means(patch: object) -> str | None:
     if origin.startswith("Home Assistant's built-in "):
         name = origin.removeprefix("Home Assistant's built-in ").removesuffix(" integration")
         return (
-            f"While it runs, the app replaces {what}, a part of {origin}, with its own code. "
-            "From then on Home Assistant runs the app's version wherever that part is used. "
+            f"While it runs, the integration replaces {what}, a part of {origin}, with its own "
+            "code. From then on Home Assistant runs the integration's version wherever that "
+            "part is used. "
             f"That version can reach everything the {name} integration can: its devices, "
             "their logins and their data. What matters is what the replacement does with "
             "that. A Home Assistant update that changes the original part can also break it."
         )
     return (
-        f"While it runs, the app replaces {what}, a part of Home Assistant's own code, with "
-        "code of its own. From then on Home Assistant and every other app run the app's "
-        "version wherever that part is used. Replacing code like this is a way to hide "
-        "traffic, grab passwords as they pass, or switch off security checks. What matters "
-        "is what the replacement does."
+        f"While it runs, the integration replaces {what}, a part of Home Assistant's own code, "
+        "with code of its own. From then on Home Assistant and every other integration run the "
+        "integration's version wherever that part is used. Replacing code like this is a way to "
+        "hide traffic, grab passwords as they pass, or switch off security checks. What matters is "
+        "what the replacement does."
     )

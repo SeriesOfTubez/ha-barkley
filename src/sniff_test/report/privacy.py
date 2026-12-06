@@ -220,11 +220,11 @@ def _notes(report: dict[str, Any]) -> list[Note]:
                 "telemetry",
                 "Telemetry",
                 "Can send usage statistics to the developer",
-                "The app can contact a server that the developer runs, not the device "
+                "It can contact a server that the developer runs, not the device "
                 "maker. The server's address says it collects statistics. Any server it "
                 "contacts sees your home's internet address.",
                 "Barkley can't tell whether it's switched on, or exactly what it sends. "
-                "Check the app's options in Settings > Devices & services.",
+                "Check the integration's options in Settings > Devices & services.",
                 [n["label"] for _, n in dev_tel],
                 _where([e for e, _ in dev_tel]),
                 *_ids([e for e, _ in dev_tel]),
@@ -236,11 +236,11 @@ def _notes(report: dict[str, Any]) -> list[Note]:
                 "telemetry",
                 "Telemetry",
                 "Can send usage statistics",
-                "The app can contact a server on a free app-hosting service. The server's "
+                "It can contact a server on a free web-hosting service. The server's "
                 "address says it collects statistics. Any server it contacts sees your "
                 "home's internet address.",
                 "Barkley can't tell who runs the server, whether it's switched on, or exactly "
-                "what it sends. Check the app's options in Settings > Devices & services.",
+                "what it sends. Check the integration's options in Settings > Devices & services.",
                 [n["label"] for _, n in tel_other],
                 _where([e for e, _ in tel_other]),
                 *_ids([e for e, _ in tel_other]),
@@ -252,7 +252,7 @@ def _notes(report: dict[str, Any]) -> list[Note]:
                 "developer",
                 "Developer server",
                 "Talks to a server the developer runs",
-                "The app can contact a server on a free app-hosting service, and the "
+                "It can contact a server on a free web-hosting service, and the "
                 "address carries the developer's GitHub name or the repo's name. So the "
                 "developer most likely runs it, not the device maker. Any server it contacts "
                 "sees your home's internet address.",
@@ -296,7 +296,7 @@ def _notes(report: dict[str, Any]) -> list[Note]:
                     "changed along the route."
                     + (" Its other sites are reached with encryption." if some else "")
                 ),
-                "Barkley can't tell whether the app sends anything private over these "
+                "Barkley can't tell whether it sends anything private over these "
                 "addresses, or whether the sites switch to an encrypted address.",
                 [n["label"] for _, n in plain],
                 _where([e for e, _ in plain]),

@@ -133,7 +133,7 @@ def test_a_user_action_is_a_note(tmp_path):
     }
     r = _run(tmp_path, files)
     assert _rules(r) == [("telemetry-usage", Severity.INFO)]
-    assert "when you use the app" in r.findings[0].message
+    assert "when you use the integration" in r.findings[0].message
 
 
 def test_a_chain_through_another_objects_method_proves_nothing(tmp_path):

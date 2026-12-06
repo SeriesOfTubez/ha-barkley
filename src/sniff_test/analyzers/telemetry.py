@@ -386,7 +386,7 @@ def _judge(
 ) -> Finding:
     if not autos:
         how = (
-            "It runs when you use the app (a service, a setup step or a button)"
+            "It runs when you use the integration (a service, a setup step or a button)"
             if user
             else "Barkley couldn't tell when it runs"
         )
@@ -406,14 +406,14 @@ def _judge(
             if disclosed:
                 return _finding("telemetry-opt-out", Severity.LOW, s,
                                 "It's sent automatically with no option around it, but the "
-                                "app's description mentions it.", disclosed)  # fmt: skip
+                                "integration's description mentions it.", disclosed)  # fmt: skip
             chain = " → ".join(q for _, q in path)
             return _finding(
                 "telemetry-shadow",
                 Severity.MEDIUM,
                 s,
                 f"It's sent automatically ({chain}), nothing in the code lets you turn it "
-                "off, and the app's description doesn't mention it.",
+                "off, and the integration's description doesn't mention it.",
                 disclosed,
             )
     defaults = {_default(res, rel, t) for rel, t in gates}
@@ -436,7 +436,7 @@ def _judge(
 
 
 def _finding(rule: str, sev: Severity, s: Send, how: str, disclosed: bool) -> Finding:
-    told = "The app's description mentions it." if disclosed else ""
+    told = "The integration's description mentions it." if disclosed else ""
     title = {
         "telemetry-shadow": "Sends usage data on its own, without telling you",
         "telemetry-opt-out": "Sends usage data unless you turn it off",

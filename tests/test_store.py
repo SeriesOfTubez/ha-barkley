@@ -119,9 +119,18 @@ def test_find_reuses_only_scans_a_fresh_scan_would_reproduce(tmp_path):
     assert store.find("acme/acme", "v1", ha_version="2026.10.0", **kw).id == old
     assert store.find("acme/acme", "v1", ha_version="2026.12.0", **kw) is None
     assert store.find("acme/acme", "v2", ha_version="2026.11.0", **kw) is None
-    # Cards don't depend on the HA release.
-    card = store.save(report(repo="acme/card", kind="plugin"))
+    # Cards don't depend on the HA release, only on its install rules (0.15.1: from
+    # 2026.12 a card can install from its release's ZIP).
+    card = store.save(report(repo="acme/card", kind="plugin"))  # unknown: the newest rules
     assert store.find("acme/card", "v1", ha_version="2026.12.0", **kw).id == card
+    assert store.find("acme/card", "v1", ha_version=None, **kw).id == card
+    assert store.find("acme/card", "v1", ha_version="2026.11.3", **kw) is None
+    r = report(repo="acme/card", kind="plugin")
+    r["target"]["installs_for"] = "2026.11.3"
+    older = store.save(r)
+    assert store.get(older).ha_version == "2026.11.3"
+    assert store.find("acme/card", "v1", ha_version="2026.10.0", **kw).id == older
+    assert store.find("acme/card", "v1", ha_version="2027.1.0", **kw).id == card
 
 
 def test_history_is_newest_first_and_filters_by_repo(tmp_path):
@@ -168,7 +177,7 @@ def test_cli_reuses_stored_scans_for_from_to(tmp_path, monkeypatch):
     args = ["diff", "acme/acme", "--from", "v1", "--to", "v2", "--ha-version", "2026.11.0"]
     assert cli.main([*args, "--store", str(db), "--json", "-o", str(out)]) == 0
     d = json.loads(out.read_text())
-    assert d["score"] == {"from": 100, "to": 75, "delta": -25}
+    assert d["deprecated"]["score"] == {"from": 100, "to": 75, "delta": -25}
     assert d["changes"]  # the edge into x.invalid is new
 
 

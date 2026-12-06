@@ -23,7 +23,7 @@ from typing import Any
 
 SPEC = "https://ha-barkley.github.io/disclosure/"
 TELEMETRY_RULES = ("telemetry-shadow", "telemetry-opt-out", "telemetry-usage")
-WEBHOOK_RULES = ("inv-webhook", "ha-webhook-remote")
+WEBHOOK_RULES = ("inv-webhook", "ha-webhook-remote", "ha-webhook-keyed", "ha-webhook-fixed-id")
 _OFF_BY_DEFAULT = "only after you switch on an option that is off by default"
 
 
@@ -87,7 +87,7 @@ def _link_host(entry: dict[str, Any]) -> str:
 
 def _who(entry: dict[str, Any]) -> str:
     name = entry.get("run_by_name")
-    words = {"developer": "the developer", "vendor": "the company the app is for",
+    words = {"developer": "the developer", "vendor": "the company it is for",
              "third_party": "another company", "user": "you"}  # fmt: skip
     who = name if isinstance(name, str) else words.get(str(entry.get("run_by")), "")
     return f"Run by {who}." if who else ""
@@ -167,7 +167,7 @@ def compare(
             auto = f.get("rule_id") in ("telemetry-shadow", "telemetry-opt-out")
             off = f.get("rule_id") == "telemetry-usage" and _OFF_BY_DEFAULT in found
             if entry is None:
-                said = ("The file says the app sends no usage statistics, analytics or crash "
+                said = ("The file says it sends no usage statistics, analytics or crash "
                         "reports." if not tele else "The file's telemetry list doesn't have "
                         "this site.")  # fmt: skip
                 out.telemetry.append(Line(host, found, said, mismatch=True))
@@ -223,7 +223,7 @@ def compare(
             entry = next((p for p in pages if has(path, p)), None)
             if entry is None:
                 said = (
-                    "The file says the app adds no page that opens without a login."
+                    "The file says it adds no page that opens without a login."
                     if not pages
                     else "The file's list of pages doesn't have this one."
                 )
@@ -246,7 +246,7 @@ def compare(
 
 _PROTECTION = {
     "none": "Nothing stands in for the login.",
-    "own_token": "The app checks a token of its own.",
+    "own_token": "It checks a token of its own.",
     "signed_link": "It needs a link Home Assistant signed.",
     "webhook": "It needs a Home Assistant webhook id.",
 }

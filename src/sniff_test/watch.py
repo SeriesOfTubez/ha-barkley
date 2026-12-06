@@ -228,7 +228,7 @@ def notification(
     """(title, markdown message, plain message) for one auto-sniffed install or update.
     Every piece is validated or fixed text; nothing comes from the scanned repo."""
     ver, prev = entry["version"], entry.get("previous")
-    kind = _KIND.get(str(entry.get("kind")), "App")
+    kind = _KIND.get(str(entry.get("kind")), "Project")
     offered = entry.get("action") == "available"
     if offered:
         did = f"has an update waiting, {prev} to {ver}. Barkley sniffed it before you install it"
@@ -281,7 +281,7 @@ def _readings_notification(
     if not report.get("complete", True):
         lines.append("Part of the check didn't finish.")
     ids = entry.get("scan_ids") or []
-    where = f"scan @{ids[-1]}" if ids else "the app's page"
+    where = f"scan @{ids[-1]}" if ids else "the project's page"
     if len(ids) == 2:
         where += f" and what the update changes (@{ids[0]} → @{ids[1]})"
     link = f"[Open Barkley]({panel})" if panel else "Open Barkley from the sidebar"
@@ -340,19 +340,19 @@ def advisory_notification(
     Counts, readings and validated names only: package names come from the scanned repo's
     lockfile and advisory text from OSV, so neither is ever put in a notification."""
     repo, ver = entry["repo"], entry["version"]
-    kind = _KIND.get(str(entry.get("kind")), "App")
+    kind = _KIND.get(str(entry.get("kind")), "Project")
     rd = report.get("readings") or readings.compute(report).to_dict()
     was = entry.get("was_readings") if isinstance(entry.get("was_readings"), dict) else None
     lines = []
     if entry.get("malicious"):
-        lines.append("A package this app uses is now listed as malicious.")
+        lines.append(f"A package this {kind.lower()} uses is now listed as malicious.")
     lines.append(
         f"The known security advisories for the packages {kind.lower()} {repo} {ver} uses "
         f"have changed since Barkley sniffed it. {readings_line(rd, was)}."
     )
     if entry.get("changes"):
         lines.append(f"What changed: {entry['changes']}.")
-    lines.append("Barkley didn't scan the app's code again. It only looked up its packages again.")
+    lines.append("Barkley didn't scan its code again. It only looked up its packages again.")
     # the phone push: the readings first, no name (the title has it)
     phone = [
         *lines[: 1 if entry.get("malicious") else 0],
@@ -363,7 +363,9 @@ def advisory_notification(
     ]
     ids = entry.get("scan_ids") or []
     where = (
-        f"scan @{ids[-1]} and what changed (@{ids[0]} → @{ids[-1]})" if len(ids) == 2 else "the app"
+        f"scan @{ids[-1]} and what changed (@{ids[0]} → @{ids[-1]})"
+        if len(ids) == 2
+        else "the project"
     )
     link = f"[Open Barkley]({panel})" if panel else "Open Barkley from the sidebar"
     title = f"Barkley: {repo} {ver} (advisories changed)"
@@ -741,8 +743,8 @@ class Watcher:
                     continue
                 if self._active(repo, str(ver)):
                     continue
-                job = self.worker.submit("recheck", repo, str(ver), scan=row.id)
-                with self._lock:
+                with self._lock:  # held across submit: see _queue
+                    job = self.worker.submit("recheck", repo, str(ver), scan=row.id)
                     self._rechecks[job.id] = {
                         "repo": repo, "kind": str(cur.get("kind") or ""), "version": str(ver),
                     }  # fmt: skip
@@ -817,8 +819,13 @@ class Watcher:
         if self._active(c.repo, c.version):
             return False
         self._remember(c)
-        job = self.worker.submit("auto", c.repo, c.version, prev=c.previous)
+        # the lock is held across submit: a job can end before submit returns (a version
+        # already in the store takes no time), and on_job_done, which takes the same lock,
+        # must find it here. Otherwise its notification and log entry are lost, and the
+        # change stays in the pending list until a restart sniffs it again. submit never
+        # takes this lock.
         with self._lock:
+            job = self.worker.submit("auto", c.repo, c.version, prev=c.previous)
             self._pending[job.id] = c
         return True
 
@@ -1006,7 +1013,7 @@ class Watcher:
     def notify_test(self) -> str:
         """The panel's test button: a real notification through both channels."""
         md = (
-            "This is a test. When Barkley sniffs an install or update, it tells you the app, "
+            "This is a test. When Barkley sniffs an install or update, it tells you the project, "
             "its version, its two readings, what to check and, for an update, what "
             "changed. "
             + (f"[Open Barkley]({self.panel_path()})" if self.panel_path() else "Open Barkley")
@@ -1047,7 +1054,7 @@ class Watcher:
                 n += 1
         if n:
             print(
-                f"auto-sniff: deleted {n} scan(s) of apps that aren't installed "
+                f"auto-sniff: deleted {n} scan(s) of projects that aren't installed "
                 f"(older than {self.age_out_days:g} days)",
                 file=sys.stderr,
                 flush=True,
@@ -1057,7 +1064,7 @@ class Watcher:
         trimmed = self._trim_versions(items, busy)
         if trimmed:
             print(
-                f"auto-sniff: deleted {trimmed} scan(s) of older versions of installed apps "
+                f"auto-sniff: deleted {trimmed} scan(s) of older versions of installed projects "
                 f"(keeping the last {self.keep_versions_fn()} versions)",
                 file=sys.stderr,
                 flush=True,

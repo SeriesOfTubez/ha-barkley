@@ -49,7 +49,8 @@ class Tag(StrEnum):
     # stays in the stored report and the capability score. (0.15, his decision 2026-11-21)
     # It doesn't count toward Threat or Exposure and isn't listed under "What it can do":
     # the panel lists it apart, as a test script Home Assistant never loads. Not set when
-    # a computed import could load the file (scanner.loadable_tests).
+    # a computed import could load the file (scanner.loadable_tests). (0.15.1) Also set on
+    # JavaScript and TypeScript a browser can't run (analyzers/js_runs.py).
     TEST_CODE = "test-code"
 
 
@@ -283,10 +284,14 @@ class Target:
     repo: str | None = None  # owner/name
     ref: str | None = None
     commit_sha: str | None = None
-    install_source: str = "local"  # release_asset | tag_source | default_branch | local
+    # release_asset | release_zip | tag_source | default_branch | local
+    install_source: str = "local"
     artifact_sha256: str | None = None
     domain: str | None = None
     notes: list[Finding] = field(default_factory=list)  # findings produced while fetching
+    # (0.15.1) cards: the Home Assistant version whose install rules were followed
+    # (fetch.hacs.zip_cards); None, the newest
+    installs_for: str | None = None
     requested_repo: str | None = None  # owner/name as given (may redirect to `repo`)
     repo_meta: dict[str, Any] = field(default_factory=dict)  # GitHub repo API response
     # root-relative path -> sha256 of the bytes as installed, for files our analyzers
@@ -303,3 +308,7 @@ class Target:
     # (0.15) GitHub's verdict on the scanned commit's signature (fetch/github.signature_state):
     # {"state": github | developer | unsigned | unverified, "reason"?}; None for local scans
     signature: dict[str, str] | None = None
+    # (0.15.1, #44) symbolic links Barkley skipped when it unpacked or copied the code, as
+    # full paths in the workspace: a link is never read, but Home Assistant would follow
+    # one, so a login-free view serving a folder that had one keeps counting
+    skipped_links: list[str] = field(default_factory=list)

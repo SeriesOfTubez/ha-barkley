@@ -163,7 +163,7 @@ def test_keeping_them_all_is_the_default_and_deletes_nothing(ctx):  # noqa: F811
 
 def test_the_settings_page_offers_versions_kept_and_shows_the_store_size():
     out = server.render_settings("", settings.DEFAULTS, "t", store_mb=3.25).decode()
-    i = out.index("<b>Versions kept per app</b>")
+    i = out.index("<b>Versions kept per project</b>")
     row = out[i : out.index("</select>", i)]
     assert "The scan store uses 3.2 MB now." in row
     assert "always kept" in row
@@ -177,8 +177,8 @@ def test_the_settings_page_offers_versions_kept_and_shows_the_store_size():
 
 def test_the_auto_sniff_box_says_what_is_kept(ctx):  # noqa: F811
     _store, _worker, _fakes, w = ctx
-    assert "scans of installed apps are kept." in server.render_auto_activity("", w)
+    assert "scans of installed projects are kept." in server.render_auto_activity("", w)
     w.keep_versions_fn = lambda: 5
-    assert "installed apps keep the scans of their last 5 versions." in (
+    assert "installed projects keep the scans of their last 5 versions." in (
         server.render_auto_activity("", w)
     )

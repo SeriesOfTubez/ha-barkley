@@ -5,13 +5,13 @@ still run it without one:
 
 - **Home Assistant Container**, which has no app store.
 - **A small box**, such as a Raspberry Pi with 1 or 2 GB, even one running Home Assistant
-  OS. Most scans need under 1 GB of memory for a minute or two (a few big apps need far
+  OS. Most scans need under 1 GB of memory for a minute or two (a few big projects need far
   more), which a small box may not
   have to spare. Run Barkley on a NAS or PC and point it at Home Assistant. The Pi then
   only answers a few API calls.
 
 Scans mostly wait on the processor, so a faster machine helps a lot. One test
-(2026-11-18): the same 17 real apps, one of them a card with over 100 JavaScript files,
+(2026-11-18): the same 17 real projects, one of them a card with over 100 JavaScript files,
 both with 2 scans at once and 2 Semgrep jobs each:
 
 | Machine | How Barkley ran | All 17 sniffed |

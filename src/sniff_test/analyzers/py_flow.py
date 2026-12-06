@@ -1344,7 +1344,7 @@ class Tracer:
     def _from_default(self, fn: ast.AST, name: str, sc: _Scope, lead: bool, d: int) -> set[Origin]:
         default = _default(fn, name)
         if default is None or (isinstance(default, ast.Constant) and default.value is None):
-            return self._unk(fn, f"the app passes nothing for {name}")
+            return self._unk(fn, f"the integration passes nothing for {name}")
         return self._t(default, sc, lead, d)
 
     def _callers(self, fn: ast.AST, sc: _Scope) -> list[_Site]:

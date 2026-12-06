@@ -314,7 +314,7 @@ def notes(u: Unpacked, domain: str | None) -> list[Finding]:
                      "(long encoded text, sometimes compressed too) that "
                      f"{'unpacks' if n == 1 else 'unpack'} "
                      f"to {k} {'piece' if k == 1 else 'pieces'} {kinds}. Barkley unpacked "
-                     "them as data, without running anything, and read them like the app's "
+                     "them as data, without running anything, and read them like the integration's "
                      f"own files.{lua}"),
             file=rel,
             line=line,
@@ -324,13 +324,13 @@ def notes(u: Unpacked, domain: str | None) -> list[Finding]:
     if others:
         out.append(Finding(
             rule_id=OTHER_APP,
-            title="Changes files of another app",
+            title="Changes files of another integration",
             severity=Severity.INFO,
             category=Category.TAMPER,
-            message=("What it unpacks names files in another app's folder: "
+            message=("What it unpacks names files in another integration's folder: "
                      + ", ".join(f"custom_components/{d}" for d in others[:5])
-                     + ". Apps that extend another integration do this; that app's own "
-                     "scan doesn't cover the changes."),
+                     + ". Integrations that extend another integration do this; that "
+                     "integration's own scan doesn't cover the changes."),
             evidence=", ".join(others[:5]),
             analyzer="packed",
         ))  # fmt: skip

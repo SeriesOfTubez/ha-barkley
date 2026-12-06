@@ -5,7 +5,7 @@ Barkley reads code it treats as hostile, so this page lists what it can do on yo
 ## What the app can do on your box
 
 - **It has one permission, the Home Assistant API.** It has no host network, no open port, no Supervisor role and no access to your configuration folder, so `secrets.yaml` and the
-  auth storage are out of its reach. It never opens the installed copies of your apps.
+  auth storage are out of its reach. It never opens the installed copies of your integrations and cards.
 - **What it uses the API for** is a fixed list: reading your Home Assistant version, and
   whether an external URL is set (yes or no; the address isn't kept); asking the
   Marketplace for its installed list and its catalog; subscribing to two Marketplace
@@ -55,7 +55,7 @@ only, so no build script ever runs.
 
 One kind of library is downloaded and read: the one an integration hands the login you
 gave it (or an address) to. Barkley downloads that library's published package (the
-exact version the app gets, checksum checked, at most four per scan and 40 MB each),
+exact version the integration gets, checksum checked, at most four per scan and 40 MB each),
 unpacks it as files and reads it as text. It is never installed, imported or run.
 
 ## Where the image comes from

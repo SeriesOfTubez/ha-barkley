@@ -80,7 +80,7 @@ def test_sniff_again_runs_a_fresh_scan(tmp_path):
     store, scan_fn, base, httpd = _serve(tmp_path, None)
     sid = store.save(report(repo="acme/acme", ref="v1"))
     _, _, page = get(base + f"/scan/{sid}")
-    assert "Sniff this version again" in page and "/versions?repo=acme%2Facme" in page
+    assert "Sniff again</button>" in page and "/versions?repo=acme%2Facme" in page
     post(base + "/scan", {"repo": "acme/acme", "ref": "v1", "token": token(base)})
     httpd.panel.worker.wait()
     assert scan_fn.calls == [("acme/acme", "v1")]  # not reused: a fresh scan

@@ -7,9 +7,9 @@ import pytest
 from conftest import requires_semgrep
 from real_cases import case
 
-from sniff_test import cli
+from sniff_test import cli, readings
 from sniff_test.diff import diff, match_findings, publisher_changes
-from sniff_test.report.json_report import to_dict
+from sniff_test.report.json_report import export, to_dict
 from sniff_test.scanner import scan
 
 
@@ -167,12 +167,27 @@ def test_diff_does_not_change_scores(tmp_path, fixtures):
     out = tmp_path / "d.json"
     assert cli.main(["diff", str(a), str(b), "--json", "-o", str(out)]) == 0
     d = json.loads(out.read_text())
-    assert d["score"] == {
+    # (0.15.1, issue #41) the readings in place of the score, which stays one release
+    assert d["deprecated"]["score"] == {
         "from": old["score"],
         "to": new["score"],
         "delta": new["score"] - old["score"],
     }
+    assert d["from"]["readings"]["threat_level"] == "none"
+    assert d["from"]["verdict"]["key"] in readings.VERDICTS_KEYS
+    assert "score" not in d["from"]
     assert json.loads(a.read_text()) == old  # inputs untouched
+
+
+@requires_semgrep
+def test_diff_reads_a_file_scan_o_wrote(tmp_path, fixtures):
+    """(0.15.1) a stored report and what `scan -o` writes compare the same way."""
+    old = to_dict(scan(str(fixtures / "clean_integration"), offline=True))
+    new = export(to_dict(scan(str(fixtures / "clean_integration_v2"), offline=True)))
+    d = diff(old, new)
+    assert not any("schema" in w for w in d["warnings"])
+    assert d["deprecated"]["score"]["to"] == new["deprecated"]["score"]
+    assert d["to"]["verdict"] == new["verdict"]
 
 
 def test_cli_rejects_missing_report(tmp_path):

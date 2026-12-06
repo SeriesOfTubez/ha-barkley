@@ -104,8 +104,8 @@ def _check(token: str) -> str:
     user = supervisor.current_user(token)
     if not user.is_admin:
         raise SupervisorError(
-            "that token isn't an administrator's (Barkley lists apps and subscribes to the "
-            "Marketplace, which Home Assistant allows administrators only)"
+            "that token isn't an administrator's (Barkley lists integrations and cards and "
+            "subscribes to the Marketplace, which Home Assistant allows administrators only)"
         )
     tokens = supervisor.core_command(supervisor.REFRESH_TOKENS, token)
     own = next((t for t in tokens or [] if isinstance(t, dict) and t.get("is_current")), None)

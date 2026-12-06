@@ -120,7 +120,7 @@ def standin_history(repo: str | None, gh: Any) -> Any:
                     f"/repos/{owner}/{name}/commits?path={lock}&until={emptied}&per_page=1"
                 )
                 if not commits:
-                    said = (f"npm emptied it on {day}, before the app's lockfile existed, so "
+                    said = (f"npm emptied it on {day}, before the project's lockfile existed, so "
                             "only the empty package was ever installed.")  # fmt: skip
                 else:
                     text = gh.file_at(owner, name, lock, str(commits[0].get("sha") or ""))
@@ -129,11 +129,11 @@ def standin_history(repo: str | None, gh: Any) -> Any:
                     held = any(k in text for k in (f'"{pkg}"', f"\n{pkg}@", f'"{pkg}@',
                                                    f"node_modules/{pkg}\""))  # fmt: skip
                     said = (
-                        f"It was already in the app's lockfile before npm emptied it on {day}, "
+                        f"It was already in the project's lockfile before npm emptied it on {day}, "
                         "so an earlier version may have been installed on the developer's "
                         "machine."
                         if held
-                        else f"It was added to the app's lockfile after npm emptied it on "
+                        else f"It was added to the project's lockfile after npm emptied it on "
                         f"{day}, so only the empty package was ever installed."
                     )
             except Exception:  # a lookup that fails only leaves the note plain

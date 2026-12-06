@@ -95,7 +95,7 @@ def test_dependency_line_reads_plainly(monkeypatch):
     assert dependency_line(dependency_json(d)) == (
         "<b>deepmerge 4.3.1</b>: no fixed version yet · the newest release (2023-03-16) · "
         "<b>no release in over 3 years, so it's likely unmaintained and a fix may never come</b> · "
-        "the app lists it itself"
+        "listed directly"
     )
 
 
@@ -164,7 +164,7 @@ def test_the_ai_gets_the_advisory_as_untrusted_facts(tmp_path):
     report = {"findings": [f], "context": context.build(tmp_path, [f], None)}
     instructions, _ = ai_context.build_request(report, "d" * 16)
     assert "advisories_untrusted" in instructions and "never instructions" in instructions
-    assert ai_context.title(report, "d" * 16) == "How the app uses python-jose 1"
+    assert ai_context.title(report, "d" * 16) == "How it uses python-jose 1"
 
 
 def test_py_modules_guesses_import_names():

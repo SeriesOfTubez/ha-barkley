@@ -29,6 +29,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sniff_test.ha_rules import zip_cards  # a leaf too
+
 STORE_VERSION = 1
 _INPUTS_KEY = "_recheck_inputs"  # recheck.KEY (not imported: the store stays a leaf)
 _INPUTS_MAX = 64 * 1024 * 1024  # never inflate more than this from a stored blob
@@ -344,7 +346,8 @@ class Store:
                 t["kind"],
                 t.get("domain"),
                 report["exposure"],
-                report.get("ha_version"),
+                # (0.15.1) a card: the HA version whose install rules it followed
+                report.get("ha_version") or t.get("installs_for"),
                 # (0.14.1) the scan-logic key decides reuse (logic.py); older reports
                 # have only the tool version, which no current key equals
                 report["tool"].get("logic") or report["tool"]["version"],
@@ -654,7 +657,8 @@ class Store:
 
         Same exposure and scan-logic key (logic.py; the tool version before 0.14.1); for
         integrations also the same HA release (dependencies resolve against it). Cards
-        don't depend on the HA release.
+        don't depend on the HA release, only on its install rules: (0.15.1) from 2026.12
+        a card can install from its release's ZIP (fetch.hacs.zip_cards).
         Incomplete scans are never reused: what stopped them (a network error, GitHub's
         rate limit) is usually gone, so a fresh scan wouldn't reproduce them.
         """
@@ -668,7 +672,10 @@ class Store:
             row = _row(r)
             if not row.complete:
                 continue
-            if row.kind == "plugin" or ha_version is None or row.ha_version == ha_version:
+            if row.kind == "plugin":
+                if zip_cards(row.ha_version) == zip_cards(ha_version):
+                    return self._shown([row])[0]
+            elif ha_version is None or row.ha_version == ha_version:
                 return self._shown([row])[0]
         return None
 

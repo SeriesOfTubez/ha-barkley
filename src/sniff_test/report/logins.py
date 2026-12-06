@@ -90,7 +90,7 @@ class Dest:
 
 @dataclass
 class Group:
-    what: str  # html: "The login you gave this app (…)", "The token from …'s answer"
+    what: str  # html: "The login you gave this integration (…)", "The token from …'s answer"
     via: str  # "" = the app's own code, else the library's name
     via_note: str  # html
     dests: list[Dest] = field(default_factory=list)
@@ -156,7 +156,7 @@ def _library_note(h: dict[str, Any]) -> tuple[str, str]:
     lib = f"<code>{_e(h.get('library'), 60)}</code>"
     if inside is None:  # a scan from before 0.15's library reading
         return "The library makes the requests. Barkley doesn't read inside libraries.", (
-            "Where it goes from there isn't in the app's code.")  # fmt: skip
+            "Where it goes from there isn't in the integration's code.")  # fmt: skip
     state = inside.get("state")
     ver = f" {_e(inside.get('version'), 40)}" if inside.get("version") else ""
     if state == "followed":
@@ -174,15 +174,15 @@ def _library_note(h: dict[str, Any]) -> tuple[str, str]:
                 f"There are no web requests in it.{how}")  # fmt: skip
     why = {
         "offline": "Barkley was offline",
-        "not one of its requirements": f"{lib} isn't one of the app's own requirements (it "
+        "not one of its requirements": f"{lib} isn't one of the integration's own requirements (it "
         "comes with Home Assistant or with another package)",
         "no wheel": "it has no ready-made package to read",
         "too big": "its package is too big to read",
-        "too many libraries": "the app hands logins to more libraries than Barkley reads",
+        "too many libraries": "the integration hands logins to more libraries than Barkley reads",
         "download failed": "Barkley couldn't download it",
     }.get(str(inside.get("why") or ""), "Barkley couldn't read it")
     return (f"Barkley didn't read inside the library: {why}.",
-            "Where it goes from there isn't in the app's code.")  # fmt: skip
+            "Where it goes from there isn't in the integration's code.")  # fmt: skip
 
 
 def groups(report: dict[str, Any], app: str) -> list[Group]:
@@ -203,7 +203,7 @@ def groups(report: dict[str, Any], app: str) -> list[Group]:
             _add(g.dests, _dest_of(host, s, _how(s)))
     out = []
     if own.dests:
-        own.what = f"The login you gave this app ({_code(fields)})"
+        own.what = f"The login you gave this integration ({_code(fields)})"
         out.append(own)
     out += list(tokens.values())
     for h in _handoffs(report):
@@ -212,7 +212,7 @@ def groups(report: dict[str, Any], app: str) -> list[Group]:
             continue  # an address alone: "Where it connects" lists it
         lib = str(h.get("library") or "")
         say, instead = _library_note(h)
-        g = Group(f"The login you gave this app ({_code(logins)})", lib, say, note=instead)
+        g = Group(f"The login you gave this integration ({_code(logins)})", lib, say, note=instead)
         inside = h.get("inside") if isinstance(h.get("inside"), dict) else {}
         for s in _list(inside.get("sends")):
             if isinstance(s, dict) and _strs(s.get("logins")):
@@ -225,8 +225,8 @@ def groups(report: dict[str, Any], app: str) -> list[Group]:
             if d.at:
                 d.note = f"inside the library at {_e(', '.join(d.at), 200)}"
         if inside.get("state") == "followed" and not g.dests:
-            g.note = ("Barkley followed the address the app gives the library, but not your "
-                      "login, inside it.")  # fmt: skip
+            g.note = ("Barkley followed the address the integration gives the library, but not "
+                      "your login, inside it.")  # fmt: skip
         out.append(g)
     for g in out:
         g.via_note = g.via_note if g.via else f"{_e(app, 60)}'s own code"
@@ -267,11 +267,11 @@ def html(report: dict[str, Any], app: str, tag: str = "") -> str:
             f'<div class="lg-dests">{dests}</div></div>'
         )
     return (
-        f'<section class="box"><h2>Where the login you gave this app goes'
+        f'<section class="box"><h2>Where the login you gave this integration goes'
         f"{' ' + tag if tag else ''}</h2>"
-        '<p class="sub">The login you entered when you set up this app (not your Home '
+        '<p class="sub">The login you entered when you set up this integration (not your Home '
         "Assistant login), and any token it gets back, from what is sent to where it goes. A "
-        "dashed box is an address the app works out while it runs.</p>"
+        "dashed box is an address the integration works out while it runs.</p>"
         f'<div class="lg">{"".join(rows)}</div></section>'
     )
 
@@ -317,9 +317,9 @@ def marks(report: dict[str, Any]) -> dict[str, Mark]:
                         else " as its address"
                     )
                     m.lines.append(
-                        (f"The login you gave this app ({_code(logins)}) is handed to the {name}, "
-                         f"with this site{as_}." if logins else
-                         f"The app hands this site to the {name}{as_}.")
+                        (f"The login you gave this integration ({_code(logins)}) is handed to the "
+                         f"{name}, with this site{as_}." if logins else
+                         f"The integration hands this site to the {name}{as_}.")
                         + " The library makes the requests.")  # fmt: skip
                     if logins:
                         m.login = True
@@ -340,10 +340,10 @@ def marks(report: dict[str, Any]) -> dict[str, Mark]:
         for lib, (sent, where) in m.sent.items():
             places = f" (at {_e(', '.join(where), 200)})" if where else ""
             m.lines.append(
-                (f"The <code>{_e(lib, 60)}</code> library sends the login you gave this app "
-                 f"({_code(sent)}) here" if sent else
+                (f"The <code>{_e(lib, 60)}</code> library sends the login you gave this "
+                 f"integration ({_code(sent)}) here" if sent else
                  f"The <code>{_e(lib, 60)}</code> library sends requests here with what the "
-                 "app passes it")
+                 "integration passes it")
                 + f"{places}. Barkley read this inside the library.")  # fmt: skip
     return out
 
@@ -355,7 +355,7 @@ def chips(m: Mark | None) -> str:
     if m.library:
         out += '<span class="chip">through a library</span>'
     if m.login:
-        out += '<span class="chip priv">the login you gave this app</span>'
+        out += '<span class="chip priv">the login you gave this integration</span>'
     elif m.token:
         out += '<span class="chip priv">a token</span>'
     return out
@@ -396,7 +396,7 @@ def origins_html(shapes: list[dict[str, Any]]) -> str:
         if kind == "unknown":
             words = "Barkley couldn't trace where the address comes from"
         also = (
-            f" The login you gave this app ({_code(sorted(logins))}) goes there too."
+            f" The login you gave this integration ({_code(sorted(logins))}) goes there too."
             if logins
             else ""
         )  # type: ignore[arg-type]
@@ -417,7 +417,7 @@ def holds_login(report: dict[str, Any]) -> bool:
 @dataclass
 class Entered:
     fields: list[str] = field(default_factory=list)  # setup fields that are the address
-    login: bool = False  # the login you gave this app goes there (followed)
+    login: bool = False  # the login you gave this integration goes there (followed)
     how: list[str] = field(default_factory=list)  # a library's other ways ("MQTT"…)
     discovered: bool = False  # it connects to a device Home Assistant found for it
     other: int = 0  # run-time request shapes whose address comes from somewhere else

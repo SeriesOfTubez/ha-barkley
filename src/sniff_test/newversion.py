@@ -25,9 +25,9 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-# the organization first; until the repository moves there, the personal account
+# the organization first; the personal account's old name forwards there, as a fallback
 REPOS = ("ha-barkley/ha-barkley", "SeriesOfTubez/ha-barkley")
-IMAGE = "ghcr.io/seriesoftubez/barkley"  # the image this version was published as
+IMAGE = "ghcr.io/ha-barkley/barkley"  # the image this version was published as
 KEY = "new_version"  # the store setting: the last answer, and the version notified
 FRESH = 24 * 3600  # seconds an answer is used before asking again
 NOTIFICATION_ID = "barkley_new_version"

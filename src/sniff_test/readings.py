@@ -16,7 +16,11 @@ mock-ups and his yes to items 1-4 of round 4):
   Home Assistant (an administrator can already do everything, so admin-only adds 0):
   a page that skips Home Assistant's login (0.25 when the same file checks a signed link or
   token, else 0.75: a check of its own Barkley can't confirm; the strongest page counts in
-  full, each further page a quarter); a login token the app may
+  full, each further page a quarter); (0.15.1) a webhook Home Assistant lets the internet
+  reach (0.5 when only its address protects it, his "anonymous link"; 0.25 when it checks
+  a key sent with each message, as a page that checks a signed link; counted with the
+  pages, strongest in full; 0.75 when its address is written in its code, as a page with no
+  login: a leaked credential); a login token the app may
   hand out (non-admin 1, administrator 3, times a lifetime factor); a library bug (medium
   1, high 3, critical 5). Times 1.25 on a shared or work network, 1.5 when Home Assistant
   is reachable from the internet. (0.15) Plus code a card loads from another site while it
@@ -53,6 +57,14 @@ EXTRA_THREAT_RULES = frozenset({"dep-typosquat"})
 
 PAGE_RECOGNISED = 0.25  # the same file checks a signed link or a login token
 PAGE_OWN_CHECK = 0.75  # a check of its own that Barkley can't confirm
+# (0.15.1, his call 2026-11-28) a webhook: only its address protects it, "security through
+# obscurity, basically an anonymous link"; one that checks a key counts as an authenticated
+# page
+WEBHOOK_OPEN = 0.5
+WEBHOOK_KEYED = PAGE_RECOGNISED
+# its address is written in its code: a public page with no login, a leaked credential
+# (his call 2026-11-28)
+WEBHOOK_FIXED = PAGE_OWN_CHECK
 TOKEN_NON_ADMIN = 1.0
 TOKEN_ADMIN = 3.0
 # How long a handed-out token lasts (the user's buckets, as multipliers: decided 2026-11-19)
@@ -87,6 +99,9 @@ BUILD_TOOL = 2.5
 
 UNAUTH_VIEW = "ha-unauth-view"
 TOKEN_CHECK = "ha-auth-token-check"  # noqa: S105 - a rule id
+WEBHOOK = "ha-webhook-remote"
+WEBHOOK_KEY = "ha-webhook-keyed"
+WEBHOOK_FIXED_ID = "ha-webhook-fixed-id"
 AUTH_INTERNALS = "ha-auth-internals"
 DEP_VULN = "dep-vuln"
 TEST_CODE = "test-code"  # models.Tag.TEST_CODE (the readings read stored JSON)
@@ -104,7 +119,7 @@ _THREAT_PHRASE = {
     "ha-exfil-taint": "sends your Home Assistant data out of your home",
     "card-token-exfil": "may send your login token to another site",
     "possible-exfil": (
-        "may send other apps' passwords or your secrets to sites that aren't the app's own"
+        "may send other integrations' passwords or your secrets to sites that aren't its own"
     ),
     "endpoint-exfil-host": "sends data to a site used for collecting data",
     "dep-malicious": "includes a package known to be malware",
@@ -152,6 +167,29 @@ class Readings:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+# (0.15.1, issue #41) The dog words as a key and a label, for the JSON and the CLI: the
+# same choice ui.verdict_line makes (his decision 2026-11-23). A threat decides them;
+# with none, Exposure does.
+VERDICTS = {
+    "found": ("bork", "BORK BORK BORK"),
+    "possible": ("grrrrr", "Grrrrr"),
+    "low": ("good_boy", "Good Boy"),
+    "medium": ("needs_training", "Needs training"),
+    "high": ("needs_leash", "Needs a leash"),
+}
+
+
+VERDICTS_KEYS = frozenset(k for k, _ in VERDICTS.values())
+
+
+def verdict(rd: dict[str, Any]) -> dict[str, str]:
+    """{"key", "label"} for a readings dict (Readings.to_dict)."""
+    t = str(rd.get("threat_level") or "none")
+    which = t if t in ("found", "possible") else str(rd.get("exposure_level") or "low")
+    key, label = VERDICTS.get(which, VERDICTS["low"])
+    return {"key": key, "label": label}
 
 
 def _is_threat(rule_id: str) -> bool:
@@ -235,7 +273,8 @@ def counts_in_exposure(f: dict[str, Any]) -> bool:
         return False
     if rule == DEP_VULN:
         return str(f.get("severity")) in LIB_BUG
-    return rule in (UNAUTH_VIEW, AUTH_INTERNALS) or rule in REMOTE_CODE or rule in LINK_CODE
+    doors = (UNAUTH_VIEW, AUTH_INTERNALS, WEBHOOK, WEBHOOK_KEY, WEBHOOK_FIXED_ID)
+    return rule in doors or rule in REMOTE_CODE or rule in LINK_CODE
 
 
 def compute(
@@ -262,7 +301,12 @@ def compute(
     own = [f for f in views if str(f.get("file")) not in checked_files]
     # Pages: the strongest counts in full, each further page a quarter, as Threat repeats
     # (his decision 2026-11-20: an OAuth integration's 12 login-free pages summed to 9).
-    page_pts = sorted([PAGE_OWN_CHECK] * len(own) + [PAGE_RECOGNISED] * len(recognised),
+    hooks = [f for f in findings if f.get("rule_id") == WEBHOOK]
+    keyed = [f for f in findings if f.get("rule_id") == WEBHOOK_KEY]
+    fixed = [f for f in findings if f.get("rule_id") == WEBHOOK_FIXED_ID]
+    page_pts = sorted([PAGE_OWN_CHECK] * len(own) + [PAGE_RECOGNISED] * len(recognised)
+                      + [WEBHOOK_OPEN] * len(hooks) + [WEBHOOK_KEYED] * len(keyed)
+                      + [WEBHOOK_FIXED] * len(fixed),
                       reverse=True)  # fmt: skip
     if page_pts:
         pts += page_pts[0] + REPEAT * sum(page_pts[1:])
@@ -272,9 +316,25 @@ def compute(
                        "Assistant. " + ("It checks" if n == 1 else "They check")
                        + " a signed link or token instead.")  # fmt: skip
     if own:
-        reasons.append(_plural(len(own), "page opens", "pages open") + " without logging "
-                       "in to Home Assistant. Barkley can't see whether anything checks "
-                       "who's asking.")  # fmt: skip
+        n = len(own)
+        reasons.append(_plural(n, "page opens", "pages open") + " without logging in to Home "
+                       "Assistant, and Barkley found no other check in front of "
+                       + ("it" if n == 1 else "them") + ", such as a signed link or "
+                       "token.")  # fmt: skip
+    if hooks:
+        n = len(hooks)
+        reasons.append("It has a webhook with no key. Anyone with the link can use it."
+                        if n == 1 else f"It has {n} webhooks with no key. Anyone with the "
+                        "link can use them.")  # fmt: skip
+    if fixed:
+        n = len(fixed)
+        reasons.append("Its webhook's address is in its code, so anyone can use it, like a "
+                       "leaked password." if n == 1 else f"The addresses of {n} webhooks are "
+                       "in its code, so anyone can use them, like leaked passwords.")  # fmt: skip
+    if keyed:
+        n = len(keyed)
+        reasons.append("It has a webhook that needs a key." if n == 1
+                        else f"It has {n} webhooks that need a key.")  # fmt: skip
     if any(f.get("rule_id") == AUTH_INTERNALS for f in findings):
         pts += TOKEN_NON_ADMIN * lifetime_factor(None)
         reasons.append("It works with Home Assistant login tokens. A token handed to another "
@@ -300,7 +360,7 @@ def compute(
                        "address. Anyone who gets you to open a link to your dashboard can "
                        "run code there, with your login.")  # fmt: skip
     # (0.15, his wording 2026-11-24) what the app relies on: the site and the publisher
-    subject = "card" if str((report.get("target") or {}).get("kind")) == "plugin" else "app"
+    subject = "card" if str((report.get("target") or {}).get("kind")) == "plugin" else "integration"
     if loose:
         where_from = _from(_code_hosts(findings, "card-remote-script"))
         reasons.append(f"It loads unpinned code from {where_from} while it runs. Which "

@@ -161,6 +161,17 @@ def test_normalize_js_rewrites_what_semgrep_misreads(tmp_path):
     )
 
 
+def test_normalize_js_brackets_a_class_named_as_without_arguments(tmp_path):
+    """0.15.1: `new as,` (no argument list) also tripped the parser; `new (as)` is the
+    same. A longer name, a property, a `$` name or a string's words around it stay."""
+    f = tmp_path / "c.js"
+    f.write_text("a=new as,b=new as;c=new as.B();d=new asx;e=o.new as;f=$new as;g=new as$\n")
+    assert normalize_js(tmp_path) == 1
+    assert f.read_text() == (
+        "a=new (as),b=new (as);c=new (as).B();d=new asx;e=o.new as;f=$new as;g=new as$\n"
+    )
+
+
 def test_a_file_semgrep_could_not_read_is_read_after_the_rewrite(tmp_path):
     """HACS 2.0.5's chunk 1117 in two lines (see test_semgrep_filters): untouched, no rule
     runs on it. In Barkley's copy the token line beside it is found and nothing is left

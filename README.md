@@ -2,8 +2,8 @@
 
 # 🐕 Barkley
 
-[![Tests](https://github.com/SeriesOfTubez/ha-barkley/actions/workflows/ci.yaml/badge.svg)](https://github.com/SeriesOfTubez/ha-barkley/actions/workflows/ci.yaml)
-[![Security](https://github.com/SeriesOfTubez/ha-barkley/actions/workflows/security.yaml/badge.svg)](https://github.com/SeriesOfTubez/ha-barkley/actions/workflows/security.yaml)
+[![Tests](https://github.com/ha-barkley/ha-barkley/actions/workflows/ci.yaml/badge.svg)](https://github.com/ha-barkley/ha-barkley/actions/workflows/ci.yaml)
+[![Security](https://github.com/ha-barkley/ha-barkley/actions/workflows/security.yaml/badge.svg)](https://github.com/ha-barkley/ha-barkley/actions/workflows/security.yaml)
 
 Every integration gets a sniff test before it gets into the house.
 
@@ -25,31 +25,43 @@ Assistant apps (add-ons), AppDaemon apps, Python scripts, themes or templates ye
 > [AI-assisted development](#ai-assisted-development) for what that means and what is
 > checked before anything ships.
 
-<table><tr><td><a href="docs/images/list-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/list-dark.png"><img src="docs/images/list-light.png" alt="The list of installed apps" width="200"></picture></a><br><sub>The list of installed apps</sub></td><td><a href="docs/images/app-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/app-dark.png"><img src="docs/images/app-light.png" alt="An app's page with a found threat" width="200"></picture></a><br><sub>An app's page with a found threat</sub></td><td><a href="docs/images/picture-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/picture-dark.png"><img src="docs/images/picture-light.png" alt="What it touches: the picture" width="200"></picture></a><br><sub>What it touches: the picture</sub></td><td><a href="docs/images/ai-reading-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-reading-dark.png"><img src="docs/images/ai-reading-light.png" alt="The AI's reading of the code" width="200"></picture></a><br><sub>The AI's reading of the code</sub></td></tr></table>
+> **Barkley has moved** to the ha-barkley organization:
+> https://github.com/ha-barkley/ha-barkley.
+>
+> - **As a Home Assistant app:** if you added the old address
+>   (`https://github.com/SeriesOfTubez/ha-barkley`), keep it. GitHub forwards it to the new
+>   one, and updates keep coming. Don't add the new address as well: Home Assistant would
+>   list Barkley twice, and installing the second one starts over without your scans or
+>   settings.
+> - **Standalone:** from 0.15.1 the image is `ghcr.io/ha-barkley/barkley`. Barkley 0.15.0
+>   shows a banner with the new image once 0.15.1 is out. Change `image:` in
+>   `compose.yaml` to it.
 
-<sub>Screenshots from Barkley's own made-up test apps, not real projects. The AI text is real output from Claude Sonnet 5.5, standing in for the AI Task model you pick; your model's answers will differ.</sub>
+<table><tr><td><a href="docs/images/list-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/list-dark.png"><img src="docs/images/list-light.png" alt="The list of installed integrations and cards" width="200"></picture></a><br><sub>The list of installed projects</sub></td><td><a href="docs/images/app-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/app-dark.png"><img src="docs/images/app-light.png" alt="A project's page with a found threat" width="200"></picture></a><br><sub>A project's page with a found threat</sub></td><td><a href="docs/images/picture-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/picture-dark.png"><img src="docs/images/picture-light.png" alt="What it touches: the picture" width="200"></picture></a><br><sub>What it touches: the picture</sub></td><td><a href="docs/images/ai-reading-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-reading-dark.png"><img src="docs/images/ai-reading-light.png" alt="The AI's reading of the code" width="200"></picture></a><br><sub>The AI's reading of the code</sub></td></tr></table>
+
+<sub>Screenshots from Barkley's own made-up test projects, not real ones. The AI text is real output from Claude Sonnet 5.5, standing in for the AI Task model you pick; your model's answers will differ.</sub>
 
 ## What Barkley does
 
 **Sniff before you install.** Search the whole Marketplace catalog from Barkley's panel
-and sniff an app at exactly the version the Marketplace would install, or pick one of
+and sniff a project at exactly the version the Marketplace would install, or pick one of
 its 10 newest releases, betas included. The code is downloaded and read; it is never
 run, built or installed.
 
-**A sniff report per app, with two readings.** Since 0.15 there is no 0–100 score in
-the panel. Each app gets:
+**A sniff report per integration or card, with two readings.** Since 0.15 there is no 0–100 score in
+the panel. Each project gets:
 
 - **Threat**: signs of malicious behavior only: none found, possible (🐕 Grrrrr) or
   found (🚨 BORK BORK BORK). With none found, the label follows Exposure: 🦴 Good Boy
   (low), 🐾 Needs training (medium) or 🦮 Needs a leash (high).
-- **Exposure**, from 0 to 10 (Low, Medium or High): what the app opens up to someone who
+- **Exposure**, from 0 to 10 (Low, Medium or High): what the project opens up to someone who
   isn't an administrator. Pages that skip Home Assistant's login, login tokens it may
   hand out, published vulnerabilities in its libraries, and code a card loads from
   another site or takes from the page address while it runs. It depends on where your
   Home Assistant runs, which you set once.
 
 Everything else Barkley finds is context. It's listed in plain words and it isn't
-scored: what the app can do, a picture of what it does in your home, where the login
+scored: what the project can do, a picture of what it does in your home, where the login
 you gave it goes, where it connects, where its code comes from, privacy notes, and the
 developer's security habits. A custom integration already
 runs unsandboxed inside Home Assistant, so what its code openly uses says little about
@@ -60,21 +72,21 @@ things above. How both readings are worked out is in
 **See what you already have.** Barkley asks the Marketplace what is installed and leads
 with what needs a look: a found or possible threat, High exposure, a check that didn't
 finish, or an update that brings a change to check. The counts at the top are filters,
-the list shows as cards or a table, and Sniff again (on each app, or for all of them)
+the list shows as cards or a table, and Sniff again (on each project, or for all of them)
 runs fresh scans.
 
 **Auto-sniff, on by default.** When the Marketplace installs or updates an integration
 or card, Barkley sniffs the version that landed and sends a notification (the bell,
 your phone if you pick a notify service, either, or none). When the Marketplace starts *offering* an
 update, Barkley sniffs that version right away, so the heads-up comes before you click
-Update. Notifications carry the two readings, counts and the app's name, never text
+Update. Notifications carry the two readings, counts and the project's name, never text
 taken from the scanned code. One thing to know: Home Assistant runs a new integration
 as soon as it is installed, so the protection for a brand-new install is sniffing it
 from search first.
 
 **"What would updating change?"** Barkley compares the version you run with the one you
 would get and puts the few changes that matter first: new threats and other new items,
-new data flows, new publishers, sites the app doesn't account for, a release commit that
+new data flows, new publishers, sites the project doesn't account for, a release commit that
 is no longer signed. Smaller changes, such as a new kind of request to a site or a new
 environment variable, are listed under them. The comparison never changes a reading.
 
@@ -84,7 +96,7 @@ scanning any code. A newly published vulnerability in a dependency of something 
 installed months ago becomes a new scan entry and a notification. Earlier entries are
 never edited.
 
-**Every block says where it comes from.** On an app's page each block is tagged
+**Every block says where it comes from.** On a project's page each block is tagged
 **Barkley's scan**, **The developer's words** (a description quoted from the code) or
 **AI**. The developer's words, and the AI's summary of them ("AI
 inferred"), are never shown beside a found or possible threat. Nothing from the
@@ -116,7 +128,7 @@ with Barkley's default.
 and Barkley can explain what a scan found, or (in the Explain and read code mode) read
 the code around one item and answer with statements that must cite the lines they rest
 on. In that mode it can also sum up what the developer's README and code descriptions
-say the app does, tagged "AI inferred". Nothing is sent until you click, and only what
+say the project does, tagged "AI inferred". Nothing is sent until you click, and only what
 the scan found and code and text from the public project are sent, never anything from
 your Home Assistant. The AI never sets, clears or changes a reading or an item: those
 come from fixed rules. **The explanations are only as good as the model behind the
@@ -137,11 +149,11 @@ and the AI features work, and what the app is allowed to do.
 Barkley runs as an app (add-on), so it needs Home Assistant OS.
 
 1. Settings → Apps → the app store → ⋮ → Repositories, and add
-   `https://github.com/SeriesOfTubez/ha-barkley`.
+   `https://github.com/ha-barkley/ha-barkley`.
 2. Install **Barkley**, start it, and open it from the sidebar.
 
 The app store downloads a prebuilt image (amd64 or aarch64, about 200 MB). Most scans
-need under 0.5 GB of memory. Across the 6,753 Marketplace apps Barkley scanned in
+need under 0.5 GB of memory. Across the 6,753 Marketplace projects Barkley scanned in
 November 2026, 99 in 100 needed under 1 GB, 18 needed more than 1.5 GB, and the biggest
 about 8.5 GB.
 
@@ -170,15 +182,15 @@ next to Home Assistant or on another machine, with a login through Home Assistan
   read. Off on the Settings page or with `--no-library-lookup`.
 - **Endpoints**: every host and IP literal in the shipped code, grouped as sites its files
   link to (its `manifest.json` or `package.json`; on code hosting only when every address
-  is under the repository owner's path), sites named like the app (Barkley doesn't say
-  who runs those), servers the developer runs (free app hosting, only when the address
+  is under the repository owner's path), sites named like the project (Barkley doesn't say
+  who runs those), servers the developer runs (free web hosting, only when the address
   carries the repository owner's or the repository's name), local, infrastructure, or
   other sites. Paste sites, request catchers, tunnels, chat webhooks
   with a baked-in token, and URLs with a hardcoded public IP are reported. A shipped
   list (`src/sniff_test/data/known_services.txt`) names who runs well-known hosts as a
   hint; it is matched locally and no host is ever sent anywhere to be looked up.
 - **Possible exfiltration**: reading secrets, auth data or other integrations'
-  credentials *and* being able to send data to a site the app doesn't account for is a
+  credentials *and* being able to send data to a site the project doesn't account for is a
   possible threat, even when the read and the send are in different files. An address
   that only appears in a list of sign-in return addresses (OAuth), and that no code
   sends anything to, doesn't count as such a site.
@@ -190,7 +202,7 @@ next to Home Assistant or on another machine, with a login through Home Assistan
   for each request the code sends, the method and the names of what goes into the body,
   the headers and the address, and which environment variables the code reads and
   sets. Names only, never
-  values. These are facts on the app's page and aren't scored.
+  values. These are facts on the project's page and aren't scored.
 - **Code you can't read**: compiled `.pyc` files that HA's Python would run instead of
   (or without) the `.py` next to them (unchecked-hash, checked-hash matching the source,
   or sourceless bytecode for HA's Python version), and native `.so` extension modules
@@ -200,7 +212,7 @@ next to Home Assistant or on another machine, with a login through Home Assistan
   meaning) in its copy before scanning, and flags a real `<!--` in code.
   It also rewrites forms Semgrep misreads (`n?.5:1`, `new as(...)` for a class minified
   to the name `as`, and class static blocks, `static { … }`). A code file Semgrep still
-  can't read at all is listed on the app's page under "What Barkley couldn't read".
+  can't read at all is listed on the project's page under "What Barkley couldn't read".
 - **Repo signals**: ownership transfers (proven from GitHub's redirect, or from the
   repo's own old links resolving to the same repository), rated by whether the people
   publishing releases changed; a first release by a new publisher; very new repos;
@@ -231,9 +243,11 @@ gives the same readings. A found threat sets Exposure to 10. A scan that didn't 
 (a missing tool, a timeout) says so beside its readings, and Threat reads "None found so
 far".
 
-The old 0–100 number is still in the JSON report (`score`) and in the command line's
-output, as the **capability score**: it counts what the code openly uses, and it isn't a
-judgment.
+Since 0.15.1 the old 0–100 number is gone from the command line and the JSON report too.
+It added up what the code uses into one number that didn't mean much either way. In its
+place they list what the project touches (users and logins, devices, files, programs, your
+network and so on) and whether it reads or changes each one. The JSON keeps the old number
+for one more release, under `deprecated`.
 
 ## Safety model
 
@@ -301,6 +315,14 @@ and a version that is already published is never overwritten.
 Each image is signed with [Cosign](https://docs.sigstore.dev/) by that workflow. Home
 Assistant doesn't check app signatures, so there is nothing you have to do; if you'd
 like to check the signature yourself:
+
+```sh
+cosign verify ghcr.io/ha-barkley/barkley:0.15.1 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/ha-barkley/ha-barkley/'
+```
+
+Versions 0.15.0 and earlier were published before the move, under the old address:
 
 ```sh
 cosign verify ghcr.io/seriesoftubez/barkley:0.15.0 \
@@ -379,11 +401,12 @@ uv run sniff-test history --store scans.db                      # list stored sc
 uv run sniff-test serve --store scans.db --allow 127.0.0.1      # the add-on's web panel (HA ingress)
 ```
 
-`scan` prints the two readings first, then the capability score. `--fail-on` replaced
-`--fail-under` in 0.15.
+`scan` prints the two readings, their verdict and what the project touches, and `scan -o`
+writes the same to the JSON report (`readings`, `verdict`, `touches`). `--fail-on`
+replaced `--fail-under` in 0.15.
 
 `diff` puts the few changes that matter first (new items, new data flows, evidence
-going from possible to proven, new publishers, new sites the app doesn't account for) and
+going from possible to proven, new publishers, new sites the project doesn't account for) and
 summarizes the rest in one line. It compares; it never changes either scan's readings.
 
 ## Requirements

@@ -187,6 +187,92 @@ def test_only_non_secret_fields_of_a_foreign_entry_are_no_finding(tmp_path):
     assert _hits(result, "ha-foreign-entry-data") == [12, 13, 14, 15]
 
 
+# --- 0.15.1 (#45): a foreign entry read only to answer yes or no ----------------------
+
+YES_NO = {
+    "__init__.py": """\
+        from homeassistant.const import CONF_PASSWORD
+
+        KINDS = ("local_file", "generic")
+
+
+        def old_cameras(hass, needle):
+            titles = []
+            for kind in KINDS:
+                for cam in hass.config_entries.async_entries(kind):
+                    values = (*cam.data.values(), *cam.options.values())
+                    if any(isinstance(v, str) and needle in v for v in values):
+                        titles.append(cam.title or kind)
+            return titles
+
+
+        def old_watchers(hass):
+            titles = []
+            for w in hass.config_entries.async_entries("folder_watcher"):
+                values = (*w.data.values(), *w.options.values())
+                if any(isinstance(v, str) and "/www/old/" in v.rstrip("/") + "/" for v in values):
+                    titles.append(w.title)
+            return titles
+
+
+        def listed(hass, pw):
+            a = [e.entry_id for e in hass.config_entries.async_entries("x") if "k" in e.data]
+            b = [e.title for e in hass.config_entries.async_entries("x") if not e.options]
+            for e in hass.config_entries.async_entries("y"):
+                if e.data.get(CONF_PASSWORD) == pw or e.data["url"].startswith("http://a.invalid"):
+                    return e.entry_id
+            return a, b
+        """,
+}
+
+
+@needs_semgrep
+def test_a_foreign_entry_read_only_for_a_yes_no_check_is_no_finding(tmp_path):
+    result, _ = _run(tmp_path, YES_NO)
+    assert _hits(result, "ha-foreign-entry-data") == []
+    assert _hits(result, "ha-foreign-entry-options") == []
+
+
+NOT_YES_NO = {
+    "__init__.py": """\
+        def kept(hass, send):
+            out = []
+            for e in hass.config_entries.async_entries("x"):
+                values = list(e.data.values())
+                if "k" in values:
+                    out.append(values)
+            for e in hass.config_entries.async_entries("x"):
+                if "k" in e.data:
+                    out.append(e)
+            for e in hass.config_entries.async_entries("x"):
+                vals = e.data.values()
+                if "k" in vals:
+                    send(vals)
+            for e in hass.config_entries.async_entries("x"):
+                if send(e.data):
+                    out.append(e.title)
+            for e in hass.config_entries.async_entries("x"):
+                values = e.options.values()
+                values = e.options
+                if "k" in values:
+                    out.append(e.title)
+            for e in hass.config_entries.async_entries("x"):
+                if e.data.get("token") == "a" and e.async_unload():
+                    out.append(e.title)
+            return [e.data.get("k") == "a" for e in hass.config_entries.async_entries("x")], out
+        """,
+}
+
+
+@needs_semgrep
+def test_entry_data_that_goes_anywhere_but_a_test_stays(tmp_path):
+    result, _ = _run(tmp_path, NOT_YES_NO)
+    # kept in a list, the whole entry kept, sent on, the truth of a call, a name
+    # assigned twice, a method called on the entry, a yes/no kept as a value
+    assert _hits(result, "ha-foreign-entry-data") == [4, 8, 11, 15, 23, 25]
+    assert _hits(result, "ha-foreign-entry-options") == [18, 19]
+
+
 # --- change 8: other integrations' options are medium ---------------------------------
 
 
@@ -863,3 +949,314 @@ def test_the_supervisor_key_sent_to_the_supervisor_is_not_off_box(tmp_path):
     away = [f for f in result.findings if f.file == "out.py"
             and f.rule_id == "ha-supervisor-token" and f.line == 22]  # fmt: skip
     assert [f.rule_id for f in correlate.correlate(away, facts, tmp_path)] == ["possible-exfil"]
+
+
+# --- (0.15.1) webhooks: Core's default is the internet; a key is seen in the handler ------
+
+WEBHOOKS = {
+    "const.py": 'KEY_HEADER = "X-Api-Key"\nFIXED_ID = "acme_power_push"\n',
+    "__init__.py": """\
+        import hmac
+
+        from homeassistant.components import webhook
+
+        from .const import FIXED_ID, KEY_HEADER
+
+
+        async def setup(hass, data):
+            webhook.async_register(hass, "acme_power", "a", data["a"], open_hook)
+            webhook.async_register(hass, "acme_power", "b", data["b"], keyed_hook)
+            webhook.async_register(hass, "acme_power", "c", data["c"], maybe_hook)
+            webhook.async_register(hass, "acme_power", "d", data["d"], header_hook)
+            webhook.async_register(hass, "acme_power", "e", data["e"], open_hook, local_only=True)
+            webhook.async_register(hass, "acme_power", "f", data["f"], post_hook, local_only=False)
+            webhook.async_register(hass, "acme_power", "g", FIXED_ID, open_hook)
+            webhook.async_register(hass, "acme_power", "h", f"{FIXED_ID}_2", keyed_hook)
+
+
+        async def open_hook(hass, webhook_id, request):
+            if request.headers.get("Content-Type") == "application/json":
+                return await request.json()
+
+
+        async def keyed_hook(hass, webhook_id, request):
+            sent = request.headers.get(KEY_HEADER, "")
+            if not hmac.compare_digest(sent, hass.data["key"]):
+                return None
+            return await request.json()
+
+
+        async def maybe_hook(hass, webhook_id, request):
+            if hass.data["key"]:
+                if not hmac.compare_digest(request.headers.get(KEY_HEADER, ""), hass.data["key"]):
+                    return None
+            return await request.json()
+
+
+        async def header_hook(hass, webhook_id, request):
+            if request.headers["Authorization"] != "Bearer " + hass.data["key"]:
+                return None
+
+
+        async def post_hook(hass, webhook_id, request):
+            if request.method == "POST":
+                if not hmac.compare_digest(request.query.get("token", ""), hass.data["key"]):
+                    return None
+        """,
+}
+
+
+@needs_semgrep
+def test_webhooks_reachable_by_default_and_the_key_their_handler_checks(tmp_path):
+    result, _ = _run(tmp_path, WEBHOOKS)
+    assert _hits(result, "ha-webhook-remote") == [9, 11, 14]  # open, when set, some requests
+    assert _hits(result, "ha-webhook-keyed") == [10, 12, 16]  # a key protects a fixed address
+    (fixed,) = [f for f in result.findings if f.rule_id == "ha-webhook-fixed-id"]
+    assert fixed.line == 15 and fixed.severity == Severity.MEDIUM
+    assert "like a leaked password" in fixed.message
+    msgs = {f.line: f.message for f in result.findings if f.rule_id == "ha-webhook-remote"}
+    assert "only checks a key if you set one" in msgs[11]
+    assert "only checks a key some of the time" in msgs[14]
+    assert "checks a key" not in msgs[9]
+
+
+HELPERS = {
+    "api.py": """\
+        import hmac
+
+
+        def verify(body, sent, key):
+            return hmac.compare_digest(hmac.new(key, body, "sha256").hexdigest(), sent or "")
+        """,
+    "__init__.py": """\
+        from homeassistant.components.webhook import async_register
+
+        from .api import verify
+
+
+        class Push:
+            def start(self, hass, data):
+                async_register(hass, "acme_power", "a", data["a"], self._handle)
+                async_register(hass, "acme_power", "b", data["b"], optional_hook)
+
+            async def _handle(self, hass, webhook_id, request):
+                if not self._check(await request.read(), request.headers.get("Signature")):
+                    return None
+
+            def _check(self, body, sent):
+                return verify(body, sent, self.key)
+
+
+        async def optional_hook(hass, webhook_id, request):
+            key = hass.data.get("key")
+            if key and not verify(await request.read(), request.headers.get("Signature"), key):
+                return None
+        """,
+}
+
+
+@needs_semgrep
+def test_a_key_checked_in_a_helper_and_a_key_checked_only_when_set(tmp_path):
+    result, _ = _run(tmp_path, HELPERS)
+    # self._check -> verify is two levels: Barkley follows one, so it stays open
+    assert _hits(result, "ha-webhook-remote") == [8, 9]
+    msgs = {f.line: f.message for f in result.findings if f.rule_id == "ha-webhook-remote"}
+    assert "only checks a key if you set one" in msgs[9]
+
+
+# --- (0.15.1, his rule 2026-11-29) a webhook key written in the code is a leaked one ------
+
+KEY_IN_CODE = {
+    "const.py": 'SHARED_SECRET = "c0ffee-acme-9f2b7e"\n',
+    "__init__.py": """\
+        import hmac
+        import os
+
+        import jwt
+        from homeassistant.components import webhook
+
+        from .const import SHARED_SECRET
+
+        TOKEN = "acme-hook-token-41d9"
+
+
+        async def setup(hass, entry):
+            webhook.async_register(hass, "acme_power", "a", entry.data["a"], digest_hook)
+            webhook.async_register(hass, "acme_power", "b", entry.data["b"], equal_hook)
+            webhook.async_register(hass, "acme_power", "c", entry.data["c"], hmac_hook)
+            webhook.async_register(hass, "acme_power", "d", entry.data["d"], const_hook)
+            webhook.async_register(hass, "acme_power", "e", entry.data["e"], Push().handle)
+            webhook.async_register(hass, "acme_power", "f", entry.data["f"], jwt_hook)
+            webhook.async_register(hass, "acme_power", "g", entry.data["g"], helper_hook)
+            webhook.async_register(hass, "acme_power", "h", entry.data["h"], entry_hook)
+            webhook.async_register(hass, "acme_power", "i", entry.data["i"], options_hook)
+            webhook.async_register(hass, "acme_power", "j", entry.data["j"], env_hook)
+            webhook.async_register(hass, "acme_power", "k", entry.data["k"], Kept(entry).keep)
+
+
+        async def digest_hook(hass, webhook_id, request):
+            if not hmac.compare_digest(request.headers.get("X-Token", ""), "s3cr3t-in-code-77"):
+                return None
+
+
+        async def equal_hook(hass, webhook_id, request):
+            if request.headers["X-Api-Key"] != TOKEN:
+                return None
+
+
+        async def hmac_hook(hass, webhook_id, request):
+            body = await request.read()
+            mac = hmac.new(b"acme-hmac-key-0042", body, "sha256").hexdigest()
+            if not hmac.compare_digest(mac, request.headers.get("X-Signature", "")):
+                return None
+
+
+        async def const_hook(hass, webhook_id, request):
+            if not hmac.compare_digest(request.query.get("token", ""), SHARED_SECRET):
+                return None
+
+
+        class Push:
+            SECRET = "class-level-key-55aa"
+
+            async def handle(self, hass, webhook_id, request):
+                if not hmac.compare_digest(request.headers.get("X-Token", ""), self.SECRET):
+                    return None
+
+
+        async def jwt_hook(hass, webhook_id, request):
+            claims = jwt.decode(request.headers["Authorization"], "jwt-secret-in-code", ["HS256"])
+            return claims
+
+
+        def check(sent):
+            return hmac.compare_digest(sent, "helper-secret-9911")
+
+
+        async def helper_hook(hass, webhook_id, request):
+            if not check(request.headers.get("X-Token", "")):
+                return None
+
+
+        async def entry_hook(hass, webhook_id, request):
+            key = hass.config_entries.async_entries("acme_power")[0].data["key"]
+            if not hmac.compare_digest(request.headers.get("X-Token", ""), key):
+                return None
+
+
+        async def options_hook(hass, webhook_id, request):
+            if not hmac.compare_digest(request.query.get("token", ""), hass.data["o"].get("key")):
+                return None
+
+
+        async def env_hook(hass, webhook_id, request):
+            if not hmac.compare_digest(request.query.get("token", ""), os.environ["ACME_KEY"]):
+                return None
+
+
+        class Kept:
+            SECRET = "a-default-that-is-replaced"
+
+            def __init__(self, entry):
+                self.SECRET = entry.data["key"]
+
+            async def keep(self, hass, webhook_id, request):
+                if not hmac.compare_digest(request.headers.get("X-Token", ""), self.SECRET):
+                    return None
+        """,
+}
+
+
+@needs_semgrep
+def test_a_webhook_key_written_in_the_code_is_a_leaked_credential(tmp_path):
+    result, _ = _run(tmp_path, KEY_IN_CODE)
+    fixed = [f for f in result.findings if f.rule_id == "ha-webhook-fixed-id"]
+    # digest, ==, hmac.new, a module constant, a class constant, jwt, a helper
+    assert sorted(f.line for f in fixed) == [13, 14, 15, 16, 17, 18, 19]
+    assert all(f.severity == Severity.MEDIUM for f in fixed)
+    assert all("the key is written in its code" in f.message for f in fixed)
+    # read from the config entry, options, the environment, or set in __init__: keyed
+    assert _hits(result, "ha-webhook-keyed") == [20, 21, 22, 23]
+
+
+def test_a_format_word_is_not_a_key():
+    assert not py_precision._secret("Bearer")
+    assert not py_precision._secret("sha256=")
+    assert not py_precision._secret("short")
+    assert not py_precision._secret("has a space in it")
+    assert py_precision._secret("c0ffee-acme-9f2b7e")
+
+
+# (0.15.1) the key can come in the request's body too: JSON, a form, or parsed text
+BODY_KEYS = {
+    "__init__.py": """\
+        import json
+
+        from homeassistant.components import webhook
+
+        SECRET = "nested-secret-7c1d"
+
+
+        async def setup(hass, entry):
+            webhook.async_register(hass, "acme_power", "a", entry.data["a"], json_hook)
+            webhook.async_register(hass, "acme_power", "b", entry.data["b"], nested_hook)
+            webhook.async_register(hass, "acme_power", "c", entry.data["c"], inline_hook)
+            webhook.async_register(hass, "acme_power", "d", entry.data["d"], form_hook)
+            webhook.async_register(hass, "acme_power", "e", entry.data["e"], text_hook)
+            webhook.async_register(hass, "acme_power", "f", entry.data["f"], entry_hook)
+            webhook.async_register(hass, "acme_power", "g", entry.data["g"], type_hook)
+
+
+        async def json_hook(hass, webhook_id, request):
+            data = await request.json()
+            if data["token"] != "body-secret-1234":
+                return None
+
+
+        async def nested_hook(hass, webhook_id, request):
+            data = await request.json()
+            payload = data["payload"]
+            if payload.get("auth", {}).get("key") != SECRET:
+                return None
+
+
+        async def inline_hook(hass, webhook_id, request):
+            if (await request.json())["api_key"] != "inline-key-0099":
+                return None
+
+
+        async def form_hook(hass, webhook_id, request):
+            form = await request.post()
+            if form.get("password") != "form-pass-5521":
+                return None
+
+
+        async def text_hook(hass, webhook_id, request):
+            body = json.loads(await request.text())
+            if body["secret"] != "text-secret-8080":
+                return None
+
+
+        async def entry_hook(hass, webhook_id, request):
+            data = await request.json()
+            if data["token"] != hass.data["acme_power"]["key"]:
+                return None
+
+
+        async def type_hook(hass, webhook_id, request):
+            data = await request.json()
+            if data["type"] == "location_update":
+                return data
+        """,
+}
+
+
+@needs_semgrep
+def test_a_key_in_the_request_body(tmp_path):
+    result, _ = _run(tmp_path, BODY_KEYS)
+    fixed = [f for f in result.findings if f.rule_id == "ha-webhook-fixed-id"]
+    # JSON, nested, inline, a form, parsed text: each compared with a key in the code
+    assert sorted(f.line for f in fixed) == [9, 10, 11, 12, 13]
+    assert all("the key is written in its code" in f.message for f in fixed)
+    assert _hits(result, "ha-webhook-keyed") == [14]  # the key from its settings
+    assert _hits(result, "ha-webhook-remote") == [15]  # "type" is not a key

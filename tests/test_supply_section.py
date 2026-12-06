@@ -66,6 +66,10 @@ def test_a_release_file_and_a_project_without_releases_say_what_was_read():
     assert "installs a file attached to release <code>v1.2.0</code>. Barkley read that file" in html
     html = ui.supply_html(_report(install_source="default_branch"))
     assert "has no release the Marketplace can use" in html
+    # (0.15.1) a card Home Assistant 2026.12 installs from its release's ZIP
+    html = ui.supply_html(_report(kind="plugin", install_source="release_zip"))
+    assert ("The Marketplace unpacks the ZIP attached to release <code>v1.2.0</code> and "
+            "installs the files in it. Barkley read those files.") in html  # fmt: skip
 
 
 def test_every_python_package_is_listed_the_apps_own_first():
@@ -85,14 +89,14 @@ def test_every_python_package_is_listed_the_apps_own_first():
     ])  # fmt: skip
     html = ui.supply_html(rep)
     assert "Python packages (3)" in html
-    assert ("Home Assistant installs 3 Python packages for this app. The app asks for one of "
+    assert ("Home Assistant installs 3 Python packages for this integration. It asks for one of "
             "them itself, and the other 2 come along with it. Home Assistant 2026.11.2 already "
             "ships 1 of them at the same version.") in html  # fmt: skip
     # (0.15, his report) affected packages come first: malware, then known vulnerabilities,
     # each with an icon; then the app's own, then the rest
     assert html.index("<code>zlib-extra") < html.index("<code>acme-client") < html.index(
         "<code>anyio")  # fmt: skip
-    assert "the app asks for it" in html and "comes along" in html
+    assert "asked for directly" in html and "comes along" in html
     assert "Home Assistant already ships it" in html
     assert 'class="pk bug">' in html and "2 known vulnerabilities</span>" in html
     assert 'class="pk bad">' in html and "malware warning</span>" in html
@@ -132,7 +136,7 @@ def test_a_long_package_list_folds_and_names_are_escaped():
 def test_a_scan_without_the_resolved_list_says_so():
     pk = [("pypi/acme-client", "depends_on", {"requirement": "acme-client>=2", "direct": True})]
     html = ui.supply_html(_report(pk))
-    assert "The app asks for one Python package." in html
+    assert "It asks for one Python package." in html
     assert "didn't work out what those bring along" in html.replace("&#x27;", "'")
 
 
@@ -156,7 +160,7 @@ def test_code_that_arrives_while_running_is_listed_from_the_scans_items():
     assert "views.py" not in html
     assert "never sees code that arrives later" in html
     none = ui.supply_html(_report())
-    assert "Barkley found nothing that installs packages while the app runs." in none
+    assert "Barkley found nothing that installs packages while the integration runs." in none
     part = _report()
     part["complete"] = False
     assert "In the part Barkley could check, it found nothing" in ui.supply_html(part)
@@ -221,7 +225,11 @@ def test_a_quiet_or_archived_project_is_said_on_the_page_and_the_card():
     # (his ask) the same in the facts under the app's name: release day, last push, a chip
     rep["target"]["repo"] = "acme/widget"
     facts = ui.facts_line(rep)
-    assert "v1.2.0, released 2026-10-30</span>" in facts and "Last push 2024-08-24</span>" in facts
+    assert (
+        "Released 2026-10-30</span>" in facts
+        and "v1.2.0" not in facts
+        and "Last push 2024-08-24</span>" in facts
+    )
     assert '<span class="chip" title="The project has gone quiet' in facts
     assert "No changes in" in facts
     assert "chip" not in ui.facts_line(fresh) and "Last push 2999-01-01" in ui.facts_line(fresh)

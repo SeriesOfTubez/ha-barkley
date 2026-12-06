@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ORG = {"tag_name": "v0.16.0", "draft": False, "prerelease": False,
        "html_url": "https://github.com/ha-barkley/ha-barkley/releases/tag/v0.16.0"}  # fmt: skip
 OLD = {**ORG, "html_url": "https://github.com/SeriesOfTubez/ha-barkley/releases/tag/v0.16.0"}
+BEFORE_THE_MOVE = "ghcr.io/seriesoftubez/barkley"  # what 0.15.0 and earlier were published as
 
 
 @pytest.fixture
@@ -41,7 +42,8 @@ def test_the_image_this_version_names_is_the_apps():
     assert re.search(r"^image: (\S+)$", config, re.M)[1] == newversion.IMAGE
 
 
-def test_asked_once_a_day_and_notified_once_per_version(store):
+def test_asked_once_a_day_and_notified_once_per_version(store, monkeypatch):
+    monkeypatch.setattr(newversion, "IMAGE", BEFORE_THE_MOVE)
     calls, sent = [], []
 
     def fetch():
@@ -89,7 +91,10 @@ def test_a_failed_notification_is_tried_again(store):
     assert tries == [1, 1]
 
 
-def test_the_banner_names_the_image_and_says_when_its_address_changed(store):
+def test_the_banner_names_the_image_and_says_when_its_address_changed(store, monkeypatch):
+    org = newversion.read_release(ORG)
+    assert "new address" not in newversion.banner_html(org, "0.15.1")  # published by the org
+    monkeypatch.setattr(newversion, "IMAGE", BEFORE_THE_MOVE)
     newversion.check(store, "0.15.0", lambda: newversion.read_release(ORG), now=1.0)
     panel = SimpleNamespace(standalone=True, settings=settings.DEFAULTS, store=store)
     html = server._new_version_banner(panel)

@@ -1,5 +1,6 @@
 """The add-on's ingress panel: who may connect, form tokens, escaping, update jobs."""
 
+import json
 import re
 import threading
 import time
@@ -10,7 +11,7 @@ import urllib.request
 import pytest
 from test_store import EDGE, FINDING, report
 
-from sniff_test import server, ui
+from sniff_test import readings, server, ui
 from sniff_test.store import Store
 
 HOSTILE = '<script>alert(1)</script>"><img src=x onerror=alert(2)>'
@@ -116,8 +117,12 @@ def test_scan_job_stores_and_page_escapes_untrusted_text(panel):
     assert "&lt;script&gt;" in page
     assert "script-src" not in headers["Content-Security-Policy"]  # default-src 'none'
     assert headers["X-Content-Type-Options"] == "nosniff"
-    status, headers, _body = get(f"{base}/scan/{sid}.json")
+    status, headers, body = get(f"{base}/scan/{sid}.json")
     assert headers["Content-Type"].startswith("application/json")
+    # (0.15.1, issue #41) the download has the page's readings, not the 0-100 score
+    got = json.loads(body)
+    assert got["verdict"]["key"] in readings.VERDICTS_KEYS and "readings" in got
+    assert "score" not in got and got["deprecated"]["score"] == 75
 
     status, headers = post(base + "/scan", {"repo": "acme/acme", "ref": "v1", "token": token(base)})
     assert status == 303
@@ -345,8 +350,8 @@ def test_installed_grid_leads_with_what_needs_attention(addon):
     assert "app grey" in unchecked or 'class="app "' not in unchecked
     assert "Check update" in unchecked and 'name=to value="v2"' in unchecked
     assert "Sniff it" in _card(page, "Never")
-    assert "<b>5</b> apps installed" in page
-    assert "Sniff 2 apps not yet sniffed" in page
+    assert "<b>5</b> integrations and cards installed" in page
+    assert "Sniff 2 projects not yet sniffed" in page
     assert "currently checks integrations and dashboard cards only. Not checked: 2 themes" in page
     _, _, look = get(base + "/?f=look")
     assert _card_order(look) == ["Moved"]
@@ -359,7 +364,7 @@ def test_detail_page_of_an_installed_app_shows_its_update(addon):
     _seed(store)
     sid = store.history("acme/moved")[-1].id  # v1, the installed version
     _, _, page = get(f"{base}/scan/{sid}")
-    assert "<h1>Moved</h1>" in page and "All apps</a>" in page
+    assert "<h1>Moved</h1>" in page and "All integrations and cards</a>" in page
     assert "Update available: v1 → v2" in page
     assert "Everything the update" in page
     assert "What Barkley found" in page and "Where it connects" in page
@@ -400,8 +405,8 @@ def test_installed_list_error_is_shown_and_typed_checks_remain(addon):
     state["fn"] = broken
     _, _, page = get(base + "/?refresh=1")
     assert (
-        "Barkley can't list your installed apps: HACS isn&#x27;t &lt;b&gt;installed&lt;/b&gt;"
-        in page
+        "Barkley can't list your installed integrations and cards: "
+        "HACS isn&#x27;t &lt;b&gt;installed&lt;/b&gt;" in page
     )
     assert "What would updating change?" in page
 
@@ -448,7 +453,7 @@ def test_low_memory_off_lets_a_scan_run_under_1_gb(addon):
 def test_no_installed_section_outside_an_addon(panel):
     _, _, base, _ = panel
     _, _, page = get(base + "/")
-    assert "apps installed from the Marketplace" not in page
+    assert "integrations and cards installed from the Marketplace" not in page
 
 
 def test_a_row_shows_its_running_check_instead_of_a_second_button(addon):
@@ -471,7 +476,7 @@ def test_scans_from_older_rules_dont_count(addon):
     _, _, page = get(base + "/")
     fine = _card(page, "Fine")  # the old 75 isn't shown as today's verdict
     assert "app grey" in fine and ">75<" not in fine and "Sniff it" in fine
-    assert "Sniff 5 apps not yet sniffed" in page
+    assert "Sniff 5 projects not yet sniffed" in page
     assert post(base + "/installed-all", {"token": token(base)})[0] == 303
     _worker(httpd).wait()
     assert ("acme/fine", "v1") in scan_fn.calls
@@ -550,8 +555,8 @@ def test_auto_sniff_lives_on_settings_not_the_list(auto):
     assert "Turn auto-sniff" not in page and "Recent auto-sniffs" not in page
     _, _, page = get(base + "/settings")
     assert "A new integration runs as soon as it&#x27;s installed" in page
-    assert "sniff a new app from search before you install it" in page
-    assert "deleted after 7 days; scans of installed apps are kept" in page
+    assert "sniff a new project from search before you install it" in page
+    assert "deleted after 7 days; scans of installed projects are kept" in page
     assert "Recent auto-sniffs (0)" in page and "Send a test notification" in page
     assert "name=notify_target" in page and 'value="mobile_app_phone"' in page
     assert httpd.panel.worker.on_done == [httpd.panel.watcher.on_job_done]  # wired
@@ -632,12 +637,12 @@ def test_auto_jobs_show_in_the_jobs_table_and_doctor_names_the_watcher(auto, mon
 def test_the_watcher_refreshes_the_panels_installed_list(auto):
     _store, base, _httpd, w, _sent = auto
     _, _, page = get(base + "/")
-    assert "<b>5</b> apps installed" in page
+    assert "<b>5</b> integrations and cards installed" in page
     w.installed_fn = lambda: ([*INSTALLED, Installed("acme/just", "card", "Just", "v1", "v1",
                                                      False)], {})  # fmt: skip
     w.check()  # the watcher read a fresh list: the panel shows it without waiting 5 minutes
     _, _, page = get(base + "/")
-    assert "<b>6</b> apps installed" in page and ">Just<" in page
+    assert "<b>6</b> integrations and cards installed" in page and ">Just<" in page
 
 
 def test_no_auto_box_outside_an_addon(panel):

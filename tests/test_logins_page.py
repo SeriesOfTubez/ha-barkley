@@ -49,7 +49,7 @@ def _text(html: str) -> str:
 def test_the_case_he_reported_a_login_and_a_site_handed_to_a_library():
     rep = _report({"handoffs": [{**HANDED, "inside": INSIDE}]})
     box = _text(logins.html(rep, "Solar monitor"))
-    assert "The login you gave this app ( username , password )" in box
+    assert "The login you gave this integration ( username , password )" in box
     assert "vendor_api library Barkley read inside the library (version 1.2)." in box
     # the site first, then what you entered (his pick, 2026-11-22)
     assert ("monitor.vendor.invalid , or the address you entered when you set it up "
@@ -57,7 +57,7 @@ def test_the_case_he_reported_a_login_and_a_site_handed_to_a_library():
     # the site: "through a library" and "your login", in the picture and the fold
     m = logins.marks(rep)["monitor.vendor.invalid"]
     assert (m.library, m.login) == ("vendor_api", True)
-    assert _text(logins.chips(m)) == "through a library the login you gave this app"
+    assert _text(logins.chips(m)) == "through a library the login you gave this integration"
     assert "with this site as its address ( base_url )" in _text(logins.fold_lines(m))
 
 
@@ -67,10 +67,10 @@ def test_the_picture_draws_the_library_site_with_the_key_line():
     (site,) = [s for s in m.sites if s[0] == "monitor.vendor.invalid"]
     assert site[1] == [
         "through the vendor_api library",
-        does.KEY + "gets the login you gave this app",
+        does.KEY + "gets the login you gave it",
     ]
     svg = does.wide(m)
-    assert 'class="pv"' in svg and "gets the login you gave this app" in svg
+    assert 'class="pv"' in svg and "gets the login you gave it" in svg
     assert "holds the login you gave it" in svg and 'class="kp"' in svg  # the purple line
     assert "holds the login you gave it" in does.narrow(m)
 
@@ -79,13 +79,13 @@ def test_a_scan_from_before_library_reading_says_so():
     rep = _report({"handoffs": [HANDED]})
     box = _text(logins.html(rep, "Solar monitor"))
     assert "Barkley doesn't read inside libraries" in box
-    assert "Where it goes from there isn't in the app's code." in box
+    assert "Where it goes from there isn't in the integration's code." in box
 
 
 def test_a_library_barkley_couldnt_read_says_why():
     inside = {"state": "unread", "why": "not one of its requirements"}
     box = _text(logins.html(_report({"handoffs": [{**HANDED, "inside": inside}]}), "X"))
-    assert "isn't one of the app's own requirements (it comes with Home Assistant" in box
+    assert "isn't one of the integration's own requirements (it comes with Home Assistant" in box
 
 
 def test_a_library_with_no_web_requests_says_how_it_connects():
@@ -105,7 +105,7 @@ def test_the_apps_own_login_and_a_token_get_a_group_each():
                   "from": [{"kind": "list", "detail": two}]}]  # fmt: skip
     gs = logins.groups(_report({"sites": sites, "elsewhere": elsewhere}), "Printer")
     assert [_text(g.what) for g in gs] == [
-        "The login you gave this app ( email , password )",
+        "The login you gave this integration ( email , password )",
         "The token from login.vendor.invalid 's answer",
     ]
     assert [(_text(d.name), d.note, d.fixed) for d in gs[0].dests] == [
@@ -148,8 +148,8 @@ def test_where_run_time_addresses_come_from_is_counted():
     got = _text(logins.origins_html(elsewhere))
     assert got == (
         "The address you entered when you set it up ( host ): 12 requests. The login you gave "
-        "this app ( password ) goes there too. An address from api.vendor.invalid 's answer: 2 "
-        "requests. Your Home Assistant's own address: 1 request. Barkley couldn't trace "
+        "this integration ( password ) goes there too. An address from api.vendor.invalid 's "
+        "answer: 2 requests. Your Home Assistant's own address: 1 request. Barkley couldn't trace "
         "where the address comes from: 3 requests."
     )
     # nothing traced: the old sentence stays
@@ -211,7 +211,7 @@ def test_the_held_login_and_its_line_without_a_named_site():
     m = does.build(_report({"elsewhere": elsewhere}), "Cloud app")
     assert m.holds_login
     assert "holds the login you gave it" in does.wide(m)
-    assert "Purple: the login you gave this app" in does.legend(m)
+    assert "Purple: the login you gave this integration" in does.legend(m)
 
 
 # --- its own space, and the address you entered (his yes, 2026-11-23) ----------------------
@@ -270,7 +270,7 @@ def test_the_address_you_entered_gets_its_box():
     assert (m.entered, m.entered_login) == (["host"], True)
     svg = does.wide(m)
     assert 'class="maybe"' in svg and "Barkley can&#x27;t tell" in svg
-    assert "gets the login you gave this app" in svg and 'class="kp"' in svg
+    assert "gets the login you gave it" in svg and 'class="kp"' in svg
     assert "Nothing leaves" not in svg
     assert "Dashed box: an address you entered" in does.legend(m)
     assert "The address you entered" in does.narrow(m)

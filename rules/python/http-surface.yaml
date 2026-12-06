@@ -44,10 +44,18 @@ rules:
     languages: [python]
     severity: INFO
     message: >-
-      Registers a webhook reachable from the internet (local_only=False). Webhook
-      IDs act as the only credential, so they need to be unguessable.
+      Registers a webhook reachable from the internet (local_only isn't True, and
+      Home Assistant's default is False). Webhook IDs act as the only credential, so
+      they need to be unguessable.
     metadata:
       sniff: {title: Internet-reachable webhook, severity: low, category: inbound, tags: [inbound]}
-    pattern-either:
-      - pattern: homeassistant.components.webhook.async_register(..., local_only=False, ...)
-      - pattern: $W.async_register($H, $D, $N, $ID, $HANDLER, ..., local_only=False, ...)
+    patterns:
+      - pattern-either:
+          - pattern: homeassistant.components.webhook.async_register(...)
+          - patterns:
+              - pattern: $W.async_register($H, $D, $N, $ID, $HANDLER, ...)
+              - metavariable-regex:
+                  metavariable: $W
+                  regex: (^|\.)webhook$
+      - pattern-not: homeassistant.components.webhook.async_register(..., local_only=True, ...)
+      - pattern-not: $W.async_register(..., local_only=True, ...)

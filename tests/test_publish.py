@@ -24,7 +24,7 @@ import stage_addon
 ROOT = Path(__file__).parent.parent
 ADDON = ROOT / "addon" / "sniff_test"
 WORKFLOWS = ROOT / ".github" / "workflows"
-REPO = "SeriesOfTubez/ha-barkley"
+REPO = "ha-barkley/ha-barkley"
 
 
 def _yaml(path):
@@ -67,7 +67,7 @@ def test_image_name_is_lowercase_and_under_the_repo_owner():
     assert m["image"] == f"ghcr.io/{owner}/barkley"
     assert m["image"] == m["image"].lower()
     assert "{arch}" not in m["image"]  # the multi-arch manifest, not per-arch names
-    assert m["url"] == f"https://github.com/{REPO}"
+    assert m["url"] == "https://ha-barkley.github.io/"  # (0.15.1) the app's link: the website
     assert m["version"] == __version__  # the Supervisor pulls <image>:<version>
 
 
@@ -259,8 +259,9 @@ def test_dependabot_waits_a_week():
 @requires_semgrep
 def test_the_semgrep_on_this_machine_is_the_one_the_image_ships():
     """The parse gaps and the noise set are verified per Semgrep version (1.185.0 on
-    2026-11-13). A different local Semgrep would test rules against another parser.
-    Note that `semgrep` runs the `pysemgrep` it finds on PATH: both must be the pin's."""
+    2026-11-13; 1.187.0 on 2026-11-30, every gap unchanged). A different local Semgrep
+    would test rules against another parser. Note that `semgrep` runs the `pysemgrep`
+    it finds on PATH: both must be the pin's."""
     pinned = _yaml(WORKFLOWS / "ci.yaml")["jobs"]["test"]["env"]["SEMGREP_VERSION"]
     out = subprocess.run(
         ["semgrep", "--version"], capture_output=True, text=True, check=False

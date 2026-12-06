@@ -102,6 +102,21 @@ def builtins_lookup(builtins, node, part):
     return value, run
 
 
+def rot13(codecs, sport, alt_summary, HIDDEN, builtins):
+    # (0.15.1) ROT13 that only hides a few words of display text isn't counted
+    # ok: py-obfuscation, py-b64-exec
+    if codecs.decode(str(sport), "rot13") == "sbbgonyy":
+        # ok: py-obfuscation, py-b64-exec
+        summary = codecs.decode(alt_summary, "rot13")
+    # ...but decoded text that runs is
+    # ruleid: py-b64-exec, py-eval-exec
+    exec(codecs.decode(HIDDEN, "rot13"))
+    # ...and so is a builtin looked up by a decoded name
+    # ruleid: py-obfuscation
+    run = getattr(builtins, codecs.decode("riny", "rot13"))
+    return summary, run
+
+
 def own_package(module):
     from importlib import import_module
 
@@ -161,3 +176,44 @@ def loads_what_it_is_told(path, name):
     # ruleid: py-dynamic-import
     spec.loader.exec_module(mod)
     return mod
+
+
+# (0.15.1, from a report) Checking its own files for syntax errors before a reload: the
+# compiled code is thrown away, never run.
+def syntax_error(root):
+    for path in root.rglob("*.py"):
+        try:
+            # ok: py-eval-exec
+            compile(path.read_bytes(), str(path), "exec")
+        except (SyntaxError, ValueError) as err:
+            return str(err)
+    return None
+
+
+def compiled_and_kept(src, fn):
+    # ruleid: py-eval-exec
+    code = compile(src, fn, "exec")
+    # ruleid: py-eval-exec
+    exec(code)
+    # ruleid: py-eval-exec
+    return compile(src, fn, "exec")
+
+
+def compiled_and_handed_on(src, fn, run):
+    # ruleid: py-eval-exec
+    run(compile(src, fn, "exec"))
+    # ruleid: py-eval-exec
+    exec(compile(src, fn, "exec"))
+    # ruleid: py-eval-exec
+    jobs = [compile(src, fn, "exec")]
+    return jobs
+
+
+def imports_itself():
+    from importlib import import_module
+
+    # ok: py-dynamic-import
+    a = import_module(__package__)
+    # ok: py-dynamic-import
+    b = importlib.import_module(__name__)
+    return a, b

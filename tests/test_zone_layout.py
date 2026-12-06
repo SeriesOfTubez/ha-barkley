@@ -141,6 +141,6 @@ def test_a_page_shows_its_address_when_the_scan_recorded_one():
     html = ui.login_free_pages({"findings": [{**base, "page": "/api/acme/token"}]})
     assert "<code>/api/acme/token</code>" in html and "TokenView in views.py:4" in html
     html = ui.login_free_pages({"findings": [{**base, "page": ""}]})
-    assert "<code>TokenView</code>" in html and "its address is built while the app runs" in html
+    assert "<code>TokenView</code>" in html and "its address is built while it runs" in html
     html = ui.login_free_pages({"findings": [{**base, "page": "<b>x</b>"}]})
     assert "<b>x</b>" not in html and "&lt;b&gt;x&lt;/b&gt;" in html

@@ -62,7 +62,7 @@ def test_the_report_puts_threat_and_exposure_first_and_the_rest_as_context():
     assert "What Barkley found (" not in out and "Should you worry?" not in out
     assert 'class="lvl high"' not in out and "points" not in out.split("What Barkley found", 1)[1]
     assert out.count('class="src scan"') >= 5  # Threat, Exposure, In short, can do, …
-    assert "capability score" in out
+    assert "capability score" not in out and "same readings as this page" in out
 
 
 def test_the_developer_s_note_is_quoted_with_its_lines_and_escaped():
@@ -263,5 +263,5 @@ def test_the_card_sentence_leads_with_a_threat():
          "severity": "high", "points": 10.0},
     ]  # fmt: skip
     assert ui.card_sentence(_card(r)).startswith(
-        "Reads private data and talks to a site the app doesn't account for."
+        "Reads private data and talks to a site the integration doesn't account for."
     )

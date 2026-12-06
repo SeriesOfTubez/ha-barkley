@@ -499,8 +499,8 @@ def findings(res: Result) -> list[Finding]:
             title="Runs Lua code it downloads",
             severity=Severity.MEDIUM,
             category=Category.CODE_EXEC,
-            message=("While it runs, the app downloads Lua code and runs it with the lupa "
-                     f"package. Its Lua runner {can}, so that code can do anything the app "
+            message=("While it runs, the integration downloads Lua code and runs it with the lupa "
+                     f"package. Its Lua runner {can}, so that code can do anything the integration "
                      "can. Barkley never sees that code."),
             file=r.file,
             line=r.line,

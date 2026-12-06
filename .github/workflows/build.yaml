@@ -32,7 +32,7 @@ env:
   IMAGE_NAME: barkley
   # (0.15) the same digest as both FROM lines of the Dockerfile: the builder checks
   # this image's Cosign signature
-  BASE_IMAGE: ghcr.io/home-assistant/base-debian:trixie@sha256:d996c8f8ef0096a1ac3756766149b31b8171afc663068cc192f2bcab20f1b8c9
+  BASE_IMAGE: ghcr.io/home-assistant/base-debian:trixie@sha256:a7e1db1748f4b3c2d5c01d680f5f85ab32bfd3a0d320d1a9647e6a74e049ed9e
 
 permissions:
   contents: read

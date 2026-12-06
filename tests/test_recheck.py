@@ -71,6 +71,7 @@ INPUTS = {
 def card_report(findings, ref="v1", **kw):
     """A stored card report with every section a re-check has to keep in line."""
     r = report(repo="acme/card", ref=ref, kind="plugin", findings=findings, **kw)
+    r["target"]["installs_for"] = "2026.11.0"  # (0.15.1) the Worker's HA version below
     scored = trust.rescore([(f["id"], f["rule_id"], f["severity"]) for f in findings], True)
     r.update(
         score=scored.score,
@@ -305,7 +306,8 @@ def test_a_recheck_job_saves_a_change_as_a_new_scan_and_leaves_the_old_one(tmp_p
     assert store.report(sid) == rep  # the old entry is exactly as it was
     assert store.get(new_id).score < row.score and store.inputs(new_id) == INPUTS
     assert store.rechecks()[sid][1] == f"changed:{new_id}"
-    found = store.find("acme/card", "v1", exposure="local", tool_version=worker.tool_version)
+    found = store.find("acme/card", "v1", exposure="local", tool_version=worker.tool_version,
+                       ha_version="2026.11.0")  # fmt: skip
     assert found.id == new_id  # the app's page and update checks now use the new entry
     # the old entry is no longer the newest of its version: it isn't re-checked again
     job2 = worker.submit("recheck", "acme/card", "v1", scan=sid)
@@ -440,12 +442,12 @@ def test_changed_advisories_notify_with_counts_and_scores_never_package_names(da
     new_id = job.scan_ids[1]
     ((title, message, nid),) = fakes.bell
     assert title == "Barkley: acme/card v1 (advisories changed)" and nid == "barkley_acme_card"
-    assert message.startswith("A package this app uses is now listed as malicious.")
+    assert message.startswith("A package this card uses is now listed as malicious.")
     assert "🔴 Threat: found · 🔴 Exposure: high (10, was 1)" in message  # (0.15) no score
     want = ("What changed: 1 package now listed as malicious, 1 package now with known "
             "vulnerabilities, 1 package with different advisories than before.")  # fmt: skip
     assert want in message
-    assert "Barkley didn't scan the app's code again" in message
+    assert "Barkley didn't scan its code again" in message
     assert f"scan @{new_id} and what changed (@{sid} → @{new_id})" in message
     for leak in (HOSTILE_PKG, "yaml-lib", "third", "GHSA", "MAL-"):
         assert leak not in message and leak not in title

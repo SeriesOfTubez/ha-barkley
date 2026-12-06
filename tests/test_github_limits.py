@@ -2,6 +2,7 @@
 
 import email.message
 import io
+import os
 import threading
 import time
 import urllib.error
@@ -10,9 +11,10 @@ import pytest
 from conftest import requires_semgrep
 from real_cases import case
 from test_repo_signals import LONG_HISTORY, FakeGitHub, _target
+from test_server import panel, post, token  # noqa: F401 (fixture)
 from test_store import report
 
-from sniff_test import server
+from sniff_test import memory, server
 from sniff_test.analyzers import repo_signals
 from sniff_test.deps import ha_env
 from sniff_test.fetch import github
@@ -144,6 +146,106 @@ def test_queued_sniffs_and_an_update_check_all_finish_across_a_reset(tmp_path):
     w.wait()
     assert [j.state for j in reversed(w.jobs)] == ["done"] * 4
     assert [j.kind for j in reversed(w.jobs)] == ["installed"] * 3 + ["update"]  # order kept
+
+
+# --- a token saved or removed wakes parked jobs (0.15.1) ---------------------------------
+
+
+def _until(cond, seconds):
+    """True once cond() holds, False after `seconds` (polls; never a long sleep)."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return cond()
+
+
+def _no_env_token(monkeypatch):
+    for name in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN_FILE"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _by_token(with_token, without):
+    """A budget like GitHub's: it depends on the token Barkley has right now."""
+    return lambda: with_token if os.environ.get("GITHUB_TOKEN") else without
+
+
+GHP = "ghp_" + "Z9" * 18
+
+
+def test_a_token_saved_in_settings_starts_a_parked_job_at_once(panel, monkeypatch):  # noqa: F811
+    _no_env_token(monkeypatch)
+    _store, _scan, base, httpd = panel
+    w = httpd.panel.worker
+    assert w.sleep_fn is time.sleep  # the real wait, cut short by the token
+    w.budget_fn = _by_token(RateLimit(5000, 5000, time.time() + 3600, True),
+                            RateLimit(0, 60, time.time() + 1800, False))  # fmt: skip
+    w.submit("installed", "acme/acme", "v1")
+    assert _until(lambda: w.jobs[0].state == "waiting", 5)
+    assert "Save one in Settings" in w.github_wait
+    assert post(f"{base}/github-token", {"token": token(base), "value": GHP})[0] == 303
+    assert _until(lambda: w.jobs[0].state == "done", 1)
+    assert w.github_wait == ""
+
+
+def test_removing_the_token_parks_the_job_again_with_the_new_limit(panel, monkeypatch):  # noqa: F811
+    _no_env_token(monkeypatch)
+    _store, _scan, base, httpd = panel
+    w = httpd.panel.worker
+    post(f"{base}/github-token", {"token": token(base), "value": GHP})
+    soon, later = time.time() + 600, time.time() + 2400
+    w.budget_fn = _by_token(RateLimit(2, 5000, soon, True), RateLimit(0, 60, later, False))
+    w.submit("installed", "acme/acme", "v1")
+    assert _until(lambda: "2 of 5000" in w.github_wait, 5)
+    assert "Save one" not in w.github_wait  # it has a token
+    post(f"{base}/github-token", {"token": token(base), "remove": "1"})
+    assert _until(lambda: "0 of 60" in w.github_wait, 1)  # looked again: parked again
+    job = w.jobs[0]
+    assert job.state == "waiting"
+    assert time.strftime("%H:%M UTC", time.gmtime(later)) in job.message
+    w.budget_fn = lambda: None  # end the test's wait
+    w.token_changed()
+    assert _until(lambda: job.state == "done", 1)
+
+
+def test_a_job_that_hit_the_limit_mid_scan_wakes_on_a_token(tmp_path):
+    calls = []
+
+    def scan_fn(repo, ref):
+        calls.append(ref)
+        if len(calls) == 1:
+            raise RateLimitError("https://api.github.com/x", time.time() + 1800, False)
+        return report(repo=repo, ref=ref)
+
+    w = server.Worker(Store(tmp_path / "s.db"), scan_fn)
+    w.submit("scan", "acme/acme", "v1")
+    assert _until(lambda: w.jobs[0].state == "waiting", 5)
+    w.token_changed()
+    assert _until(lambda: w.jobs[0].state == "done", 1)
+    assert calls == ["v1", "v1"]
+
+
+def test_every_parked_job_wakes_and_still_shares_the_budget(tmp_path):
+    have = {"token": False}
+    seen = []
+
+    def budget_fn():
+        seen.append(have["token"])
+        if not have["token"]:
+            return RateLimit(0, 60, time.time() + 1800, False)
+        return RateLimit(5000, 5000, time.time() + 3600, True)
+
+    gb16 = lambda: memory.parse("MemTotal: 16777216 kB\nMemAvailable: 16000000 kB\n")  # noqa: E731
+    w = server.Worker(Store(tmp_path / "s.db"), lambda r, ref: report(repo=r, ref=ref),
+                      budget_fn=budget_fn, memory_fn=gb16, parallel=2)  # fmt: skip
+    w.submit("installed", "a/one", "v1")
+    w.submit("installed", "a/two", "v1")
+    assert _until(lambda: [j.state for j in w.jobs] == ["waiting", "waiting"], 5)
+    have["token"] = True
+    w.token_changed()
+    assert _until(lambda: [j.state for j in w.jobs] == ["done", "done"], 1)
+    assert seen[-2:] == [True, True]  # each looked at the budget again before it ran
 
 
 # --- a rate limit is never a scan result ------------------------------------------------
